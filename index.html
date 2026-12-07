@@ -48,14 +48,36 @@ video,canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
 <!-- AI: 화면을 벽/천장/바닥으로 나누는 공간 분할 모델 (SegFormer, ADE20K). 실패하면 AI 없이 동작 -->
 <script type="module">
 window.AI={ready:false};
+const CDN="https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.2";
+const MODEL="Xenova/segformer-b0-finetuned-ade-512-512";
+/* 무거운 AI는 별도 스레드(Worker)에서 → 인식하는 동안에도 화면 추적이 멈추지 않음 */
+const WORKER=`import {pipeline,env,RawImage} from "${CDN}";env.allowLocalModels=false;let seg=null;
+self.onmessage=async e=>{try{if(!seg)seg=await pipeline("image-segmentation","${MODEL}");
+ if(e.data.init){postMessage({id:e.data.id,ready:true});return}
+ const {w,h,buf}=e.data,img=new RawImage(new Uint8ClampedArray(buf),w,h,4),out=await seg(img.rgb()),m={};
+ for(const o of out)if(o.label==="wall"||o.label==="ceiling"||o.label==="floor")m[o.label]={data:o.mask.data,width:o.mask.width,height:o.mask.height};
+ postMessage({id:e.data.id,m})}catch(err){postMessage({id:e.data.id,err:String(err&&err.message||err)})}};`;
+async function mainThread(){
+  const T=await import(CDN);T.env.allowLocalModels=false;
+  const seg=await T.pipeline("image-segmentation",MODEL);
+  window.AI.run=async cv=>{const out=await seg(T.RawImage.fromCanvas(cv));const m={};out.forEach(o=>m[o.label]=o.mask);return m};
+  window.AI.ready=true;
+}
 window.loadAI=async()=>{
   try{
-    const T=await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.2");
-    T.env.allowLocalModels=false;
-    const seg=await T.pipeline("image-segmentation","Xenova/segformer-b0-finetuned-ade-512-512");
-    window.AI.run=async cv=>{const out=await seg(T.RawImage.fromCanvas(cv));const m={};out.forEach(o=>m[o.label]=o.mask);return m};
-    window.AI.ready=true;
-  }catch(e){window.AI.err=String(e&&e.message||e)}
+    const wk=new Worker(URL.createObjectURL(new Blob([WORKER],{type:"text/javascript"})),{type:"module"});
+    let n=0;const wait={};wk.onmessage=e=>{const f=wait[e.data.id];delete wait[e.data.id];f&&f(e.data)};
+    const call=(msg,tr)=>new Promise(r=>{const id=++n;wait[id]=r;wk.postMessage({...msg,id},tr||[])});
+    const timer=new Promise(r=>setTimeout(()=>r({err:"timeout"}),150000));
+    const r=await Promise.race([call({init:true}),timer]);
+    if(!r.ready)throw new Error(r.err||"worker");
+    let fails=0;
+    window.AI.run=async cv=>{const d=cv.getContext("2d").getImageData(0,0,cv.width,cv.height);const r=await call({w:cv.width,h:cv.height,buf:d.data.buffer},[d.data.buffer]);
+      if(r.err){if(++fails>=2&&!window.AI.fallback){window.AI.fallback=true;wk.terminate();window.AI.run=async()=>{throw new Error("switching")};mainThread().catch(()=>{})}throw new Error(r.err)}return r.m};
+    window.AI.ready=true;window.AI.worker=true;
+  }catch(e){
+    try{await mainThread()}catch(e2){window.AI.err=String(e2&&e2.message||e2)}
+  }
 };
 </script>
 
@@ -77,8 +99,10 @@ $("#go").onclick=async()=>{
     try{ac=new(window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}
     const r=(v.videoHeight||720)/(v.videoWidth||1280);
     GH=Math.round(GW*r);HH=Math.round(HW*r);TH=Math.round(TW*r);AH=Math.round(AW*r);
-    sm.width=GW;sm.height=GH;hm.width=HW;hm.height=HH;tc.width=TW;tc.height=TH;am.width=256;am.height=Math.round(256*r);
-    setInterval(track,50);setInterval(sense,100);requestAnimationFrame(loop);startAI();
+    sm.width=GW;sm.height=GH;hm.width=HW*PP;hm.height=HH*PP;tc.width=TW;tc.height=TH;am.width=256;am.height=Math.round(256*r);
+    const PF={},timed=(n,f)=>()=>{const t=performance.now();f();const d=performance.now()-t;PF[n]=PF[n]?PF[n]*.9+d*.1:d};
+    setInterval(timed('track',track),40);setInterval(timed('sense',sense),100);setInterval(timed('lock',lockLamps),40);
+    if(params.has('perf'))setInterval(()=>{$('#ai').textContent=Object.entries(PF).map(([k,v_])=>k+' '+v_.toFixed(1)+'ms').join(' · ')},500);window.__PF=PF;requestAnimationFrame(loop);startAI();
   }catch(e){
     const ua=navigator.userAgent,inapp=/KAKAOTALK|Instagram|FBAN|NAVER|Line\//i.test(ua);
     let m="카메라를 켤 수 없어요. ";
@@ -105,18 +129,28 @@ let gMean=null,lastMean=null;
 function grad(){tx.drawImage(v,0,0,TW,TH);const d=tx.getImageData(0,0,TW,TH).data,l=new Float32Array(TW*TH),gr=new Float32Array(TW*TH);
   let ms=0;for(let i=0;i<l.length;i++){l[i]=d[i*4]*.3+d[i*4+1]*.59+d[i*4+2]*.11;ms+=l[i]}gMean=ms/l.length;
   for(let y=1;y<TH-1;y++)for(let x=1;x<TW-1;x++){const i=y*TW+x;gr[i]=Math.min(80,Math.abs(l[i+1]-l[i-1])+Math.abs(l[i+TW]-l[i-TW]))}return gr}
+/* 2단계(거친→정밀) 탐색 + 직전 속도로 예측 → 빠르게 둘러봐도 따라감 */
+let refH=null,vel=[0,0];
+function down(gr){const W2=TW>>1,H2=TH>>1,o=new Float32Array(W2*H2);
+  for(let y=0;y<H2;y++)for(let x=0;x<W2;x++){const i=2*y*TW+2*x;o[y*W2+x]=(gr[i]+gr[i+1]+gr[i+TW]+gr[i+TW+1])*.25}return o}
 function track(){
-  if(v.readyState<2)return;const gr=grad();
+  if(v.readyState<2)return;const gr=grad(),gh=down(gr),W2=TW>>1,H2=TH>>1;
   const jump=lastMean!==null&&Math.abs(gMean-lastMean)/Math.max(lastMean,8)>.08;lastMean=gMean;
-  if(!refG||jump){refG=gr;base=T.slice();toff=[0,0];mvHist.push(T.slice());if(mvHist.length>12)mvHist.shift();return}
-  const R=12,M=R+2,cx=Math.round(toff[0]),cy=Math.round(toff[1]),S={};let best=1e18,bx=0,by=0;
-  for(let dy=cy-5;dy<=cy+5;dy++)for(let dx=cx-5;dx<=cx+5;dx++){if(Math.abs(dx)>R||Math.abs(dy)>R)continue;let sum=0;
-    for(let y=M;y<TH-M;y+=2)for(let x=M;x<TW-M;x+=2)sum+=Math.abs(gr[y*TW+x]-refG[(y-dy)*TW+(x-dx)]);
+  if(!refG||jump){refG=gr;refH=gh;base=T.slice();toff=[0,0];vel=[0,0];mvHist.push(T.slice());if(mvHist.length>12)mvHist.shift();return}
+  const RH=12,MH=RH+2,px_=(toff[0]+vel[0])/2,py_=(toff[1]+vel[1])/2;
+  let cb=1e18,cx=0,cy=0;
+  for(let dy=Math.round(py_)-5;dy<=Math.round(py_)+5;dy++)for(let dx=Math.round(px_)-5;dx<=Math.round(px_)+5;dx++){
+    if(Math.abs(dx)>RH||Math.abs(dy)>RH)continue;let sum=0;
+    for(let y=MH;y<H2-MH;y+=2){const r=y*W2,q=(y-dy)*W2-dx;for(let x=MH;x<W2-MH;x++)sum+=Math.abs(gh[r+x]-refH[q+x])}
+    if(sum<cb){cb=sum;cx=dx;cy=dy}}
+  const R=2*RH,M=R+2,S={};let best=1e18,bx=0,by=0;
+  for(let dy=2*cy-2;dy<=2*cy+2;dy++)for(let dx=2*cx-2;dx<=2*cx+2;dx++){if(Math.abs(dx)>R||Math.abs(dy)>R)continue;let sum=0;
+    for(let y=M;y<TH-M;y+=2){const r=y*TW,q=(y-dy)*TW-dx;for(let x=M;x<TW-M;x+=2)sum+=Math.abs(gr[r+x]-refG[q+x])}
     S[dx+","+dy]=sum;if(sum<best){best=sum;bx=dx;by=dy}}
   const sub=(a,c_,b)=>{if(a===undefined||b===undefined)return 0;const d=a-2*c_+b;return d>0?Math.max(-.5,Math.min(.5,(a-b)/(2*d))):0};
   const fx_=bx+sub(S[(bx-1)+","+by],best,S[(bx+1)+","+by]),fy_=by+sub(S[bx+","+(by-1)],best,S[bx+","+(by+1)]);
-  toff=[fx_,fy_];
-  if(Math.abs(bx)>=R-4||Math.abs(by)>=R-4){base=[base[0]+fx_,base[1]+fy_];toff=[0,0];refG=gr}
+  vel=[fx_-toff[0],fy_-toff[1]];toff=[fx_,fy_];
+  if(Math.abs(fx_)>=8||Math.abs(fy_)>=8){base=[base[0]+fx_,base[1]+fy_];toff=[0,0];refG=gr;refH=gh}
   T=[base[0]+toff[0],base[1]+toff[1]];
   mvHist.push(T.slice());if(mvHist.length>12)mvHist.shift();lastT=T.slice();
 }
@@ -125,6 +159,22 @@ const moving=()=>{const n=mvHist.length;if(n<4)return false;const d=k=>{const a=
 /* ── 불 켜짐 감지 ── */
 function lum(cv,cx_,w,h){cx_.drawImage(v,0,0,w,h);const d=cx_.getImageData(0,0,w,h).data,a=new Float32Array(w*h);
   for(let i=0;i<a.length;i++)a[i]=d[i*4]*.3+d[i*4+1]*.59+d[i*4+2]*.11;return a}
+/* 얇은 LED 띠는 그냥 줄이면 주변과 평균돼서 흐려짐 → 3배 크게 읽고 3×3 칸마다 가장 밝은 값(max-pool) */
+const PP=2;let hC=null,hT=-1;
+function H(){const now=performance.now();if(hC&&now-hT<30)return hC;const r_=H0();const dd=performance.now()-now;if(window.__PF)window.__PF.H=window.__PF.H?window.__PF.H*.9+dd*.1:dd;return r_}
+/* 전등 근처만 읽기 (붙잡기용, 훨씬 가벼움) */
+function Hroi(x0,y0,x1,y1){
+  if(hC&&performance.now()-hT<30)return hC;
+  x0=Math.max(0,x0|0);y0=Math.max(0,y0|0);x1=Math.min(HW,Math.ceil(x1));y1=Math.min(HH,Math.ceil(y1));const w=x1-x0,hh=y1-y0;if(w<=0||hh<=0)return null;
+  if(w*hh>HW*HH*.6)return H();
+  const vw=v.videoWidth,vh=v.videoHeight,W3=w*PP,H3=hh*PP;hx.drawImage(v,x0/HW*vw,y0/HH*vh,w/HW*vw,hh/HH*vh,0,0,W3,H3);
+  const d=hx.getImageData(0,0,W3,H3).data,a=new Float32Array(HW*HH),L=o=>(d[o]*77+d[o+1]*151+d[o+2]*28)>>8,row=W3*4;
+  for(let y=0;y<hh;y++){let o=y*2*row;for(let x=0;x<w;x++,o+=8){a[(y+y0)*HW+x+x0]=Math.max(L(o),L(o+4),L(o+row),L(o+row+4))}}
+  return a}
+function H0(){const now=performance.now();const W3=HW*PP,H3=HH*PP;hx.drawImage(v,0,0,W3,H3);
+  const d=hx.getImageData(0,0,W3,H3).data,a=new Float32Array(HW*HH),L=o=>(d[o]*77+d[o+1]*151+d[o+2]*28)>>8,row=W3*4;
+  for(let y=0;y<HH;y++){let o=y*2*row;for(let x=0;x<HW;x++,o+=8){const p=L(o),q=L(o+4),r=L(o+row),t=L(o+row+4);a[y*HW+x]=Math.max(p,q,r,t)}}
+  hC=a;hT=now;return a}
 const mean=a=>{let s=0;for(const x of a)s+=x;return s/a.length};
 let stateTxt="";
 function setState(t){if(t!==stateTxt){stateTxt=t;$("#st").textContent=t}}
@@ -132,7 +182,7 @@ function setState(t){if(t!==stateTxt){stateTxt=t;$("#st").textContent=t}}
 let bHist=[];
 function blobsOf(h){
   const N=HW*HH,m=new Uint8Array(N),lab=new Int32Array(N).fill(-1),list=[],st=[],minA=Math.max(8,N*.0004);
-  const q=Float32Array.from(h).sort(),th=Math.max(215,q[Math.floor(N*.995)]-4);
+  const hist=new Uint32Array(256);for(let i=0;i<N;i++)hist[h[i]|0]++;let acc=0,p995=255;for(let k=255;k>=0;k--){acc+=hist[k];if(acc>=N*.005){p995=k;break}}const th=Math.max(215,p995-4);
   for(let i=0;i<N;i++)if(h[i]>=th)m[i]=1;
   for(let i=0;i<N;i++){if(!m[i]||lab[i]>=0)continue;const id=list.length,px=[];st.push(i);lab[i]=id;
     while(st.length){const j=st.pop();px.push(j);const x=j%HW;
@@ -147,7 +197,8 @@ const hiD=(Ta,Tb)=>[(Ta[0]-Tb[0])*HW/TW,(Ta[1]-Tb[1])*HH/TH];
 const inside=(x,y,mg)=>x>=mg&&y>=mg&&x<HW-mg&&y<HH-mg;
 
 function sense(){
-  if(v.readyState<2)return;const h=lum(hm,hx,HW,HH),B=blobsOf(h),cur={B,T:T.slice(),h};
+  if(v.readyState<2)return;const h=H(),B=lamps.length?{list:[],lab:null}:blobsOf(h),cur={B,T:T.slice(),h};
+  hRing.push({h,T:T.slice(),t:performance.now()});if(hRing.length>14)hRing.shift();
   bHist.push(cur);if(bHist.length>7)bHist.shift();$("#lv i").style.width=Math.min(100,mean(h)/2.55)+"%";
   const used=new Set(),nowMs=performance.now();
   const near=(b,x,y)=>Math.hypot(b.cx-x,b.cy-y)<Math.max(14,Math.sqrt(b.a)*1.5);
@@ -159,8 +210,8 @@ function sense(){
     else if(insideAny){if(++e.miss>=4){e.dead=nowMs;toast("스위치 OFF · 회로가 끊겼어요")}}}
   senseLamps(h,B,used);
   if(lamps.length){if(Date.now()>cool)setState(lampMsg());return}
-  if(moving()){bHist=[cur];setState("폰이 움직이는 중 · 잠깐 멈추면 다시 감시해요");return}
-  if(Date.now()>cool)setState(fx.some(e=>!e.dead)?"불이 켜져 있어요 · 끄면 선이 사라져요":"감시 중 · 스위치를 켜거나 꺼 보세요");
+  if(moving()){bHist=[cur];setState("켜져 있는 전등을 화면에서 톡 눌러 등록하세요");return}
+  if(Date.now()>cool)setState(fx.some(e=>!e.dead)?"불이 켜져 있어요 · 끄면 선이 사라져요":"켜져 있는 전등을 화면에서 톡 눌러 등록하세요");
   if(bHist.length<7||Date.now()<cool)return;
   const old=bHist[0],prev=bHist[bHist.length-2],d=hiD(T,old.T),dp=hiD(T,prev.T),fresh=[];
   for(const b of B.list){if(used.has(b.id))continue;
@@ -172,19 +223,37 @@ function sense(){
   if(fresh.length){const edge=[].concat(...fresh.map(b=>edgeOf(b,B.lab)));fire(edge,fresh);cool=Date.now()+1200;bHist=[cur]}
 }
 /* ── 전등 등록: 켜진 전등을 화면에서 누르면 그 전등만 지켜본다 ── */
-let lamps=[];
-const lampMsg=()=>{const on=lamps.filter(l=>l.on).length;return `등록된 전등 ${lamps.length}개 · 켜짐 ${on}개 · 스위치를 끄고 켜 보세요`};
+let lamps=[],quietFire=false,hRing=[];
+/* 같은 스위치로 '방금 함께 켜진' 다른 띠들도 찾기 (303은 스위치 하나에 여러 줄이 같이 켜짐) */
+function zoneEdges(l,h){
+  const now=performance.now(),old=hRing.find(x=>now-x.t>=600&&now-x.t<=1500);if(!old)return[];
+  const d=hiD(T,old.T),N=HW*HH,m=new Uint8Array(N);let cnt=0;
+  for(let y=0;y<HH;y++)for(let x=0;x<HW;x++){const i=y*HW+x;if(h[i]<235)continue;const ox=Math.round(x-d[0]),oy=Math.round(y-d[1]);
+    if(ox<0||oy<0||ox>=HW||oy>=HH)continue;if(old.h[oy*HW+ox]<175){m[i]=1;cnt++}}
+  if(cnt>N*.08||cnt<6)return[];                       /* 화면 전체가 밝아진 거면(노출 변화) 무시 */
+  const lab=new Int32Array(N).fill(-1),own=new Set(l.px.map(j=>{const dd=hiD(T,l.T);return Math.round((j/HW|0)+dd[1])*HW+Math.round(j%HW+dd[0])})),out=[];let id=0;
+  for(let i=0;i<N;i++){if(!m[i]||lab[i]>=0)continue;const px=[],st=[i];lab[i]=id;
+    while(st.length){const j=st.pop();px.push(j);const x=j%HW;for(const k of [x>0?j-1:-1,x<HW-1?j+1:-1,j-HW,j+HW])if(k>=0&&k<N&&m[k]&&lab[k]<0){lab[k]=id;st.push(k)}}
+    if(px.length>=6&&!px.some(j=>own.has(j)))out.push(...edgeOf({id,px},lab));id++}
+  return out.length>2500?out.filter((_,k)=>k%Math.ceil(out.length/2500)===0):out;
+}
+const lampMsg=()=>{if(lamps.some(l=>l.lost))return "등록한 전등을 다시 화면에 비추고 잠깐 멈춰 주세요";const on=lamps.filter(l=>l.on&&!l.lost).length;return `등록된 전등 ${lamps.length}개 · 켜짐 ${on}개 · 스위치를 끄고 켜 보세요`};
 /* 누른 곳 근처에서 가장 밝은 점을 찾아 그 전등 모양 전체를 채워 찾기 */
-function floodAt(h,x0,y0){
-  const N=HW*HH;let peak=0,pi=-1;
+function floodAt(h,x0,y0,G){
+  /* 303처럼 띠가 격자로 다 이어져 있으면 전체가 한 덩어리 → 누른 곳에서 일정 거리까지만 '한 전등'으로 잘라 씀 */
+  const N=HW*HH;G=G||Math.round(HW*.3);let peak=0,pi=-1;
   for(let y=Math.max(0,y0-9);y<=Math.min(HH-1,y0+9);y++)for(let x=Math.max(0,x0-9);x<=Math.min(HW-1,x0+9);x++){const i=y*HW+x;if(h[i]>peak){peak=h[i];pi=i}}
   if(peak<165)return null;
-  const th=Math.max(160,peak*.86),lab=new Int32Array(N).fill(-1),px=[],st=[pi];lab[pi]=0;
-  while(st.length){const j=st.pop();px.push(j);if(px.length>N*.15)return null;const x=j%HW;
-    for(const k of [x>0?j-1:-1,x<HW-1?j+1:-1,j-HW,j+HW])if(k>=0&&k<N&&lab[k]<0&&h[k]>=th){lab[k]=0;st.push(k)}}
+  /* 주변(배경) 밝기 대비 확실히 밝은 부분만 = 전등. 하얀 천장이 같이 잡히지 않게 */
+  const px0=pi%HW,py0=(pi/HW)|0,bgS=[];for(let y=py0-16;y<=py0+16;y+=2)for(let x=px0-16;x<=px0+16;x+=2)if(x>=0&&y>=0&&x<HW&&y<HH)bgS.push(h[y*HW+x]);
+  bgS.sort((a_,b_)=>a_-b_);const bg=bgS[Math.floor(bgS.length*.5)];if(peak-bg<28)return null;
+  const th=Math.max(160,peak*.8,bg+(peak-bg)*.55),lab=new Int32Array(N).fill(-1),dist=new Int16Array(N),px=[],qu=[pi];lab[pi]=0;let capped=false;
+  for(let qi=0;qi<qu.length;qi++){const j=qu[qi];px.push(j);const x=j%HW;
+    for(const k of [x>0?j-1:-1,x<HW-1?j+1:-1,j-HW,j+HW])if(k>=0&&k<N&&lab[k]<0&&h[k]>=th){
+      if(dist[j]+1>G||qu.length>N*.04){capped=true;continue}lab[k]=0;dist[k]=dist[j]+1;qu.push(k)}}
   if(px.length<4)return null;
   let sx=0,sy=0;px.forEach(j=>{sx+=j%HW;sy+=(j/HW)|0});
-  return{id:0,px,a:px.length,cx:sx/px.length,cy:sy/px.length,lab};
+  return{id:0,px,a:px.length,cx:sx/px.length,cy:sy/px.length,lab,capped};
 }
 /* 전등 주변 고리(배경) — 켜짐/꺼짐을 '주변보다 얼마나 밝은가'로 판단 (자동 노출에 덜 흔들림) */
 function ringOf(b){const set=new Set(b.px),ring=[];let x0=1e9,x1=-1,y0=1e9,y1=-1;
@@ -195,39 +264,54 @@ function ringOf(b){const set=new Set(b.px),ring=[];let x0=1e9,x1=-1,y0=1e9,y1=-1
 function lampStat(l,h){const d=hiD(T,l.T),dx=Math.round(d[0]),dy=Math.round(d[1]);
   const avg=arr=>{let s=0,n=0;for(const j of arr){const x=j%HW+dx,y=((j/HW)|0)+dy;if(x<0||y<0||x>=HW||y>=HH)continue;s+=h[y*HW+x];n++}return n?[s/n,n/arr.length]:[0,0]};
   const [m,fm]=avg(l.px),[r]=avg(l.ring);return{c:m-r,vis:fm}}
-function setLampShape(l,b){l.px=b.px;l.ring=ringOf(b);l.sPx=sampleOf(l.px,220);l.sRing=sampleOf(l.ring,220);l.edge=edgeOf(b,b.lab);l.cx=b.cx;l.cy=b.cy;l.a=b.a;l.T=T.slice()}
-function lampFire(l,h){
+function setLampShape(l,b){l.px=b.px;l.ring=ringOf(b);{let a0=1e9,b0=1e9,a1=-1,b1=-1;for(const j of l.ring){const x=j%HW,y=(j/HW)|0;if(x<a0)a0=x;if(x>a1)a1=x;if(y<b0)b0=y;if(y>b1)b1=y}l.bb=[a0,b0,a1,b1]}l.sPx=sampleOf(l.px,220);l.sRing=sampleOf(l.ring,220);l.edge=edgeOf(b,b.lab);l.cx=b.cx;l.cy=b.cy;l.a=b.a;l.T=T.slice()}
+function lampFire(l,h,quiet){
   const d=hiD(T,l.T),b=floodAt(h,Math.round(l.cx+d[0]),Math.round(l.cy+d[1]));
-  if(b&&b.a>l.a0*.5&&b.a<l.a0*1.8)setLampShape(l,b);
+  if(!l.capped&&b&&b.a>l.a0*.5&&b.a<l.a0*1.8)setLampShape(l,b);
   const d2=hiD(T,l.T),edge=l.edge.map(([x,y])=>[x+d2[0],y+d2[1]]);
-  l.e=fire(edge,[{cx:l.cx+d2[0],cy:l.cy+d2[1]}],l);l.on=true}
+  const extra=quiet||!l.everOn?[]:zoneEdges(l,h);l.everOn=true;
+  quietFire=!!quiet;l.e=fire(edge,[{cx:l.cx+d2[0],cy:l.cy+d2[1]}],l,extra);quietFire=false;l.on=true;l.lockAt=l.brightAt=performance.now()}
 function senseLamps(h,B,used){
-  const mv=moving();
-  for(const l of lamps){const s=lampStat(l,h);
+  const mv=moving(),now=performance.now();
+  for(const l of lamps){
+    if(l.lost){
+      if(mv||now-(l.searchAt||0)<350)continue;l.searchAt=now;
+      const m=matchLamp(l,h,40,3);
+      if(m.best>=l.ref*.6){applyCorr(l,m.err);l.lost=false;l.lockAt=now;const was=l.on;lampFire(l,h,was);   /* 다시 찾음 */
+        if(!was){toast("⚡ 스위치 ON · 벽 속 전류가 이 조명으로")}}
+      else if(now-l.lostAt>2500){const s=lampStat(l,h);                /* 오래 못 찾고, 원래 자리가 어두우면 꺼진 것 */
+        if(s.vis>.5&&s.c<l.ref*.35){l.lost=false;if(l.on){l.on=false;toast("스위치 OFF · 회로가 끊겼어요")}}}
+      continue}
+    const s=lampStat(l,h);
     if(s.vis<.35)continue;                                   /* 화면 밖이면 상태 유지 */
     /* 켜짐 밝기(ref)와 꺼짐 밝기(offC)를 배워 가며 그 사이 기준으로 판단 */
     const lo=l.offC!=null?l.offC:l.ref*.3,span=Math.max(12,l.ref-lo),offTh=lo+span*.45,onTh=lo+span*.7;
     if(l.on){
-      if(!mv&&s.c>onTh)l.ref=l.ref*.9+s.c*.1;
-      if(s.c<offTh){if(!mv)l.offC=l.offC==null?s.c:l.offC*.7+s.c*.3;if(!mv&&++l.offN>=3){l.on=false;l.offN=0;if(l.e)l.e.dead=performance.now();l.e=null;toast("스위치 OFF · 회로가 끊겼어요");cool=Date.now()+800}}
+      if(s.c>onTh){l.brightAt=now;if(!mv)l.ref=l.ref*.9+s.c*.1}
+      if(s.c<offTh){if(l.offN===0)l.darkFrom=now;
+        /* 폰이 멈춰 있고 바로 전까지 전등을 붙잡고 있었을 때만 '꺼짐' */
+        if(!mv&&l.darkFrom-(l.brightAt||0)<700){if(++l.offN>=3){l.offC=l.offC==null?s.c:l.offC*.7+s.c*.3;l.on=false;l.offN=0;if(l.e)l.e.dead=now;l.e=null;toast("스위치 OFF · 회로가 끊겼어요");cool=Date.now()+800}}
+        else if(!mv){l.offN=0;l.lost=true;l.lostAt=now;if(l.e){l.e.dead=now;l.e=null}}}
       else{l.offN=0;
-        /* 켜져 있는 동안 전등 모양에 다시 딱 붙이기 */
-        if(l.e&&!l.e.dead){const d=hiD(T,l.T),b=floodAt(h,Math.round(l.cx+d[0]),Math.round(l.cy+d[1]));
+        /* 따로 떨어진 전등이면 켜져 있는 동안 모양도 다시 따기 (기울어져도 맞게) */
+        if(!l.capped&&l.e&&!l.e.dead){const d=hiD(T,l.T),b=floodAt(h,Math.round(l.cx+d[0]),Math.round(l.cy+d[1]));
           if(b&&b.a>l.a0*.6&&b.a<l.a0*1.6&&Math.hypot(b.cx-l.cx-d[0],b.cy-l.cy-d[1])<10){setLampShape(l,b);reanchor(l.e,[b],b.lab)}}}
     }else{
       if(!mv&&s.c<offTh)l.offC=l.offC==null?s.c:l.offC*.9+s.c*.1;
-      if(s.c>onTh){if(++l.onN>=2){l.onN=0;lampFire(l,h);cool=Date.now()+800}}else l.onN=0}
+      /* 꺼진 동안엔 위치가 조금 밀렸을 수 있으니 근처를 같이 봄 */
+      const m=matchLamp(l,h,6),c2=Math.max(s.c,m.best);
+      if(c2>onTh){if(++l.onN>=2){l.onN=0;if(m.best>s.c)applyCorr(l,m.err);l.lockAt=now;lampFire(l,h);toast("⚡ 스위치 ON · 벽 속 전류가 이 조명으로");cool=Date.now()+800}}else l.onN=0}
   }
 }
 function tapLamp(ev){
   if(v.readyState<2)return;
-  const n=S2N(ev.clientX*dpr,ev.clientY*dpr),x=Math.round(n[0]*HW),y=Math.round(n[1]*HH),h=lum(hm,hx,HW,HH);
+  const n=S2N(ev.clientX*dpr,ev.clientY*dpr),x=Math.round(n[0]*HW),y=Math.round(n[1]*HH),h=H();
   /* 이미 등록된 전등을 누르면 등록 해제 */
   for(const l of lamps){const d=hiD(T,l.T);if(Math.hypot(l.cx+d[0]-x,l.cy+d[1]-y)<Math.max(8,Math.sqrt(l.a)*.8)){
     lamps=lamps.filter(q=>q!==l);if(l.e)l.e.dead=performance.now();toast("전등 등록을 지웠어요");$("#clr").hidden=!lamps.length;setState(lamps.length?lampMsg():"켜져 있는 전등을 화면에서 눌러 등록하세요");return}}
   const b=floodAt(h,x,y);
   if(!b){toast("켜져 있는 전등을 눌러 주세요");return}
-  const l={on:false,onN:0,offN:0,e:null,a0:b.a};setLampShape(l,b);l.ref=Math.max(25,lampStat(l,h).c);
+  const l={on:false,onN:0,offN:0,e:null,a0:b.a,capped:b.capped,lost:false,lockAt:performance.now()};setLampShape(l,b);l.ref=Math.max(25,lampStat(l,h).c);
   fx.filter(e=>!e.dead&&!e.lamp).forEach(e=>e.dead=performance.now());   /* 자동 감지로 그린 선은 정리 */
   lamps.push(l);$("#clr").hidden=false;lampFire(l,h);cool=Date.now()+800;
   toast(`전등 ${lamps.length} 등록 · 이제 스위치를 끄고 켜 보세요`);setState(lampMsg());
@@ -236,31 +320,36 @@ c.addEventListener("pointerdown",tapLamp);
 /* ── 전등 붙잡기: 켜진 전등 모양을 매 순간 화면에서 직접 찾아 위치 보정 (흔들어도 안 어긋나게) ── */
 const sub_=(a,b,c_)=>{const d=a-2*b+c_;return d<0?Math.max(-.5,Math.min(.5,(a-c_)/(2*d))):0};
 function sampleOf(arr,n){if(arr.length<=n)return arr;const k=arr.length/n,o=[];for(let i=0;i<n;i++)o.push(arr[Math.floor(i*k)]);return o}
-function matchLamp(l,h,R){
+function matchLamp(l,h,R,st){st=st||1;
   const d=hiD(T,l.T),bx=Math.round(d[0]),by=Math.round(d[1]),S=l.sPx,Rg=l.sRing;
   const sc=(ox,oy)=>{let s1=0,n1=0,s2=0,n2=0;
     for(const j of S){const x=j%HW+ox,y=((j/HW)|0)+oy;if(x<0||y<0||x>=HW||y>=HH)continue;s1+=h[y*HW+x];n1++}
     for(const j of Rg){const x=j%HW+ox,y=((j/HW)|0)+oy;if(x<0||y<0||x>=HW||y>=HH)continue;s2+=h[y*HW+x];n2++}
     return n1<S.length*.4?-1e9:s1/n1-(n2?s2/n2:0)};
   let best=-1e9,qx=0,qy=0;const M={};
-  for(let oy=by-R;oy<=by+R;oy++)for(let ox=bx-R;ox<=bx+R;ox++){const v_=sc(ox,oy);M[ox+","+oy]=v_;if(v_>best){best=v_;qx=ox;qy=oy}}
+  for(let oy=by-R;oy<=by+R;oy+=st)for(let ox=bx-R;ox<=bx+R;ox+=st){const v_=sc(ox,oy);M[ox+","+oy]=v_;if(v_>best){best=v_;qx=ox;qy=oy}}
+  if(st>1){const q0=[qx,qy];for(let oy=q0[1]-st+1;oy<=q0[1]+st-1;oy++)for(let ox=q0[0]-st+1;ox<=q0[0]+st-1;ox++){const v_=M[ox+","+oy]!==undefined?M[ox+","+oy]:sc(ox,oy);M[ox+","+oy]=v_;if(v_>best){best=v_;qx=ox;qy=oy}}}
   const g_=(x,y)=>M[x+","+y]!==undefined?M[x+","+y]:sc(x,y);
   const fx_=qx+sub_(g_(qx-1,qy),best,g_(qx+1,qy)),fy_=qy+sub_(g_(qx,qy-1),best,g_(qx,qy+1));
   return{best,err:[fx_-d[0],fy_-d[1]]};
 }
+function applyCorr(l,err){const cx_=err[0]*TW/HW,cy_=err[1]*TH/HH;l.T[0]-=cx_;l.T[1]-=cy_;if(l.e&&!l.e.dead){l.e.T0[0]-=cx_;l.e.T0[1]-=cy_}}
 function lockLamps(){
-  if(params.has("nolock")||v.readyState<2||!lamps.some(l=>l.on&&l.sPx))return;
-  const h=lum(hm,hx,HW,HH);
-  for(const l of lamps){if(!l.on||!l.sPx)continue;const m=matchLamp(l,h,12);
-    if(m.best<l.ref*.5)continue;                                /* 못 찾으면 보정 안 함 */
-    const k=1,cx_=m.err[0]*k*TW/HW,cy_=m.err[1]*k*TH/HH;
-    l.T[0]-=cx_;l.T[1]-=cy_;if(l.e&&!l.e.dead){l.e.T0[0]-=cx_;l.e.T0[1]-=cy_}}
+  if(params.has("nolock")||v.readyState<2||!lamps.some(l=>l.on&&!l.lost&&l.sPx))return;
+  let bx0=1e9,by0=1e9,bx1=-1e9,by1=-1e9;for(const l of lamps){if(!l.on||l.lost||!l.sPx)continue;const d=hiD(T,l.T);bx0=Math.min(bx0,l.bb[0]+d[0]);by0=Math.min(by0,l.bb[1]+d[1]);bx1=Math.max(bx1,l.bb[2]+d[0]);by1=Math.max(by1,l.bb[3]+d[1])}
+  const h=Hroi(bx0-20,by0-20,bx1+21,by1+21),now=performance.now();if(!h)return;
+  for(const l of lamps){if(!l.on||l.lost||!l.sPx)continue;const m=matchLamp(l,h,12,2);
+    if(m.best>=l.ref*.5){applyCorr(l,m.err);l.lockAt=now;continue}
+    /* 움직이는 중에 놓치면 '꺼짐'이 아니라 '놓침' → 조용히 선 숨기고 멈추면 다시 찾기 */
+    if(moving()&&now-l.lockAt>300){l.lost=true;l.lostAt=now;if(l.e){l.e.dead=now;l.e=null}}}
 }
-setInterval(lockLamps,33);
-window.__lampErr=()=>{const h=lum(hm,hx,HW,HH);return lamps.filter(l=>l.on&&l.sPx).map(l=>{const m=matchLamp(l,h,25);return +Math.hypot(...m.err).toFixed(1)})};
+window.__T=()=>T.map(x=>+x.toFixed(1));
+window.__lampErr=()=>{const h=H();return lamps.filter(l=>l.on&&l.sPx).map(l=>{const m=matchLamp(l,h,25);return +Math.hypot(...m.err).toFixed(1)})};
 $("#clr").onclick=()=>{lamps.forEach(l=>{if(l.e)l.e.dead=performance.now()});lamps=[];$("#clr").hidden=true;setState("켜져 있는 전등을 화면에서 눌러 등록하세요");toast("등록을 모두 지웠어요")};
-window.__lampDbg=()=>{const h=lum(hm,hx,HW,HH);return lamps.map(l=>{const s=lampStat(l,h);return{on:l.on,ref:+l.ref.toFixed(1),c:+s.c.toFixed(1),vis:+s.vis.toFixed(2),a:l.a,mv:moving()}})};
-window.__brightest=()=>{const h=lum(hm,hx,HW,HH),B=blobsOf(h);const L=B.list.map(b=>{const s=N2S((b.cx+.5)/HW,(b.cy+.5)/HH);return{a:b.a,x:s[0]/dpr,y:s[1]/dpr}}).filter(q=>q.x>20&&q.x<innerWidth-20&&q.y>90&&q.y<innerHeight-90).sort((p,q)=>q.a-p.a);return L[0]?[L[0].x,L[0].y]:null};
+window.__lampDbg=()=>{const h=H();return lamps.map(l=>{const s=lampStat(l,h);return{on:l.on,lost:l.lost,ref:+l.ref.toFixed(1),c:+s.c.toFixed(1),vis:+s.vis.toFixed(2),a:l.a,mv:moving()}})};
+window.__flood=(sx,sy)=>{const n=S2N(sx*dpr,sy*dpr),x=Math.round(n[0]*HW),y=Math.round(n[1]*HH),h=H();let pk=0;for(let yy=y-9;yy<=y+9;yy++)for(let xx=x-9;xx<=x+9;xx++)pk=Math.max(pk,h[yy*HW+xx]||0);const b=floodAt(h,x,y);const bg=[];for(let yy=y-16;yy<=y+16;yy+=2)for(let xx=x-16;xx<=x+16;xx+=2)bg.push(h[yy*HW+xx]);bg.sort((p,q)=>p-q);return{x,y,HW,HH,pk,bg:bg[bg.length>>1],a:b&&b.a,capped:b&&b.capped}};
+window.__brightPt=(fx_,fy_,rr)=>{rr=rr||60;const h=H();let best=0,bp=null;for(let y=0;y<HH;y++)for(let x=0;x<HW;x++){const s=N2S((x+.5)/HW,(y+.5)/HH),sx=s[0]/dpr,sy=s[1]/dpr;if(Math.hypot(sx-fx_*innerWidth,sy-fy_*innerHeight)>rr||sy<100)continue;if(h[y*HW+x]>best){best=h[y*HW+x];bp=[sx,sy]}}return bp};
+window.__brightest=()=>{const h=H(),B=blobsOf(h);const L=B.list.map(b=>{const s=N2S((b.cx+.5)/HW,(b.cy+.5)/HH);return{a:b.a,x:s[0]/dpr,y:s[1]/dpr}}).filter(q=>q.x>20&&q.x<innerWidth-20&&q.y>90&&q.y<innerHeight-90).sort((p,q)=>q.a-p.a);return L[0]?[L[0].x,L[0].y]:null};
 
 /* ── AI: 벽·천장 인식 ── */
 let seg=null,aiBusy=false;
@@ -268,7 +357,7 @@ function startAI(){
   if(params.has("mockai")){window.AI={ready:true,run:async()=>mockSeg()}}
   else if(window.loadAI)window.loadAI();
   const t=setInterval(()=>{
-    if(window.AI.ready){$("#ai").textContent="AI 벽·천장 인식 켜짐";$("#ai").classList.add("ok");clearInterval(t);aiTick();setInterval(aiTick,2500)}
+    if(window.AI.ready){$("#ai").textContent="AI 벽·천장 인식 켜짐";$("#ai").classList.add("ok");clearInterval(t);aiTick();setInterval(aiTick,window.AI.worker?3000:6000)}
     else if(window.AI.err){$("#ai").textContent="AI 없이 동작 중";clearInterval(t)}
     else $("#ai").textContent="AI 불러오는 중…";
   },500);
@@ -330,21 +419,23 @@ function build(e,edge){
   const key=new Map(edge.map((q,i)=>[q[0]+","+q[1],i]));e.links=[];
   edge.forEach(([x,y],i)=>{for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++){if(a<0||(a===0&&b<=0))continue;const j=key.get((x+a)+","+(y+b));if(j!==undefined)e.links.push([i,j])}});
 }
-function fire(edge,blob,lamp){
+function fire(edge,blob,lamp,extra){
   const px=edge.map(([x,y])=>N2S((x+.5)/HW,(y+.5)/HH)),W=c.width;if(!px.length)return;
   let cx=0;px.forEach(p=>cx+=p[0]);cx/=px.length;
   const left=cx<W/2,ei=px.reduce((b,p,i)=>(left?p[0]<px[b][0]:p[0]>px[b][0])?i:b,0),entry=px[ei];
   const r=(segFresh()&&routeAI(entry))||routeBasic(entry);
-  const e={p:r.pts,T0:T.slice(),bT:T.slice(),bcs:blob?blob.map(b=>[b.cx,b.cy]):[],miss:0,t0:performance.now(),dead:0,demo:!blob&&!lamp,lamp};
-  build(e,edge);let L=0;e.segL=[0];for(let i=1;i<e.p.length;i++){L+=Math.hypot(e.p[i][0]-e.p[i-1][0],e.p[i][1]-e.p[i-1][1]);e.segL.push(L)}e.L=L;
+  const e={p:r.pts,T0:T.slice(),bT:T.slice(),bcs:blob?blob.map(b=>[b.cx,b.cy]):[],miss:0,t0:performance.now(),dead:0,demo:!blob&&!lamp,lamp,extra:extra||[],xT:T.slice()};
+  build(e,edge.concat(e.extra));let L=0;e.segL=[0];for(let i=1;i<e.p.length;i++){L+=Math.hypot(e.p[i][0]-e.p[i-1][0],e.p[i][1]-e.p[i-1][1]);e.segL.push(L)}e.L=L;
   fx.push(e);if(fx.length>6)fx[0].dead=fx[0].dead||performance.now();
-  zap();toast(r.corner?"⚡ 스위치 ON · 벽을 타고 천장 모서리를 따라":"⚡ 스위치 ON · 벽 속 전류가 이 조명으로");
+  if(!quietFire&&!lamp){zap();toast(r.corner?"⚡ 스위치 ON · 벽을 타고 천장 모서리를 따라":"⚡ 스위치 ON · 벽 속 전류가 이 조명으로")}else if(!quietFire)zap();
   setState("켜진 조명까지 벽 속 배선이 이어졌어요");return e;
 }
 /* 조명을 다시 찾으면 그 자리에 딱 붙이기 (흔들려도 조명 위에 고정) */
 function reanchor(e,bs,lab){
   const sh=shiftBy([T[0]-e.T0[0],T[1]-e.T0[1]]);e.p=e.p.map(q=>[q[0]+sh[0],q[1]+sh[1]]);e.T0=T.slice();
-  e.bcs=bs.map(b=>[b.cx,b.cy]);e.bT=T.slice();const keep=e.L;build(e,[].concat(...bs.map(b=>edgeOf(b,lab))));
+  e.bcs=bs.map(b=>[b.cx,b.cy]);e.bT=T.slice();const keep=e.L;
+  if(e.extra&&e.extra.length){const dx=hiD(T,e.xT);e.extra=e.extra.map(([x,y])=>[x+dx[0],y+dx[1]]);e.xT=T.slice()}
+  build(e,[].concat(...bs.map(b=>edgeOf(b,lab))).concat(e.extra||[]));
   let L=0;e.segL=[0];for(let i=1;i<e.p.length;i++){L+=Math.hypot(e.p[i][0]-e.p[i-1][0],e.p[i][1]-e.p[i-1][1]);e.segL.push(L)}e.L=L||keep;
 }
 let tt;function toast(s){const e=$("#toast");e.textContent=s;e.classList.add("show");clearTimeout(tt);tt=setTimeout(()=>e.classList.remove("show"),2200)}
@@ -356,7 +447,7 @@ function loop(now){
   if(showAI&&segFresh()){const sh=shiftBy([T[0]-seg.T[0],T[1]-seg.T[1]]);g.save();g.translate(sh[0],sh[1]);
     g.setLineDash([6*dpr,8*dpr]);g.strokeStyle="rgba(255,255,255,.55)";g.lineWidth=1.5*dpr;g.beginPath();let on_=false;
     seg.edge.forEach((y,x)=>{if(y===null){on_=false;return}const s=N2S((x+.5)/AW,y/AH);on_?g.lineTo(...s):g.moveTo(...s);on_=true});g.stroke();g.restore()}
-  for(const l of lamps){if(l.on)continue;const d=shiftBy([T[0]-l.T[0],T[1]-l.T[1]]);g.fillStyle="rgba(255,255,255,.55)";
+  for(const l of lamps){if(l.on||l.lost)continue;const d=shiftBy([T[0]-l.T[0],T[1]-l.T[1]]);g.fillStyle="rgba(255,255,255,.55)";
     l.edge.forEach(([x,y],k)=>{if(k%3)return;const s=N2S((x+.5)/HW,(y+.5)/HH);g.fillRect(s[0]+d[0]-dpr,s[1]+d[1]-dpr,2*dpr,2*dpr)})}
   fx=fx.filter(e=>!(e.dead&&now-e.dead>900));
   for(const e of fx){
