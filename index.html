@@ -33,7 +33,7 @@ video,canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
 <video id="v" playsinline muted autoplay></video>
 <canvas id="c"></canvas>
 <div id="hud"><div class="t">벽 속의 선</div><div class="s" id="st">천장 조명이 보이게 비추고, 누군가 스위치를 누를 때까지 기다려 보세요</div><span id="ai">AI 준비 중</span></div>
-<div id="bar"><button id="snd">소리</button><button id="aib" class="act">AI 보기</button><div id="lv"><i></i></div><button id="demo">시연</button></div>
+<div id="bar"><button id="snd">소리</button><button id="aib" class="act">AI 보기</button><div id="lv"><i></i></div><button id="demo" hidden>시연</button></div>
 <div id="toast"></div>
 
 <div id="intro">
@@ -101,12 +101,14 @@ const shiftBy=dT=>{const q=geo();return[dT[0]/TW*q.vw*q.k*dpr,dT[1]/TH*q.vh*q.k*
 
 /* ── 카메라 움직임 추적 ── */
 let refG=null,base=[0,0],toff=[0,0],T=[0,0],lastT=[0,0],mvHist=[];
+let gMean=null,lastMean=null;
 function grad(){tx.drawImage(v,0,0,TW,TH);const d=tx.getImageData(0,0,TW,TH).data,l=new Float32Array(TW*TH),gr=new Float32Array(TW*TH);
-  for(let i=0;i<l.length;i++)l[i]=d[i*4]*.3+d[i*4+1]*.59+d[i*4+2]*.11;
+  let ms=0;for(let i=0;i<l.length;i++){l[i]=d[i*4]*.3+d[i*4+1]*.59+d[i*4+2]*.11;ms+=l[i]}gMean=ms/l.length;
   for(let y=1;y<TH-1;y++)for(let x=1;x<TW-1;x++){const i=y*TW+x;gr[i]=Math.min(80,Math.abs(l[i+1]-l[i-1])+Math.abs(l[i+TW]-l[i-TW]))}return gr}
 function track(){
   if(v.readyState<2)return;const gr=grad();
-  if(!refG){refG=gr;return}
+  const jump=lastMean!==null&&Math.abs(gMean-lastMean)/Math.max(lastMean,8)>.08;lastMean=gMean;
+  if(!refG||jump){refG=gr;base=T.slice();toff=[0,0];mvHist.push(T.slice());if(mvHist.length>12)mvHist.shift();return}
   const R=12,M=R+2,cx=Math.round(toff[0]),cy=Math.round(toff[1]),S={};let best=1e18,bx=0,by=0;
   for(let dy=cy-5;dy<=cy+5;dy++)for(let dx=cx-5;dx<=cx+5;dx++){if(Math.abs(dx)>R||Math.abs(dy)>R)continue;let sum=0;
     for(let y=M;y<TH-M;y+=2)for(let x=M;x<TW-M;x+=2)sum+=Math.abs(gr[y*TW+x]-refG[(y-dy)*TW+(x-dx)]);
@@ -116,31 +118,35 @@ function track(){
   toff=[fx_,fy_];
   if(Math.abs(bx)>=R-4||Math.abs(by)>=R-4){base=[base[0]+fx_,base[1]+fy_];toff=[0,0];refG=gr}
   T=[base[0]+toff[0],base[1]+toff[1]];
-  mvHist.push(Math.hypot(T[0]-lastT[0],T[1]-lastT[1]));if(mvHist.length>12)mvHist.shift();lastT=T.slice();
+  mvHist.push(T.slice());if(mvHist.length>12)mvHist.shift();lastT=T.slice();
 }
-const moving=()=>mvHist.slice(-8).reduce((a,b)=>a+b,0)>2.5;
+const moving=()=>{if(mvHist.length<8)return false;const a=mvHist[mvHist.length-8],b=mvHist[mvHist.length-1];return Math.hypot(b[0]-a[0],b[1]-a[1])>3};
 
 /* ── 불 켜짐 감지 ── */
 function lum(cv,cx_,w,h){cx_.drawImage(v,0,0,w,h);const d=cx_.getImageData(0,0,w,h).data,a=new Float32Array(w*h);
   for(let i=0;i<a.length;i++)a[i]=d[i*4]*.3+d[i*4+1]*.59+d[i*4+2]*.11;return a}
 const mean=a=>{let s=0;for(const x of a)s+=x;return s/a.length};
+let stateTxt="";
+function setState(t){if(t!==stateTxt){stateTxt=t;$("#st").textContent=t}}
 function sense(){
-  if(v.readyState<2)return;const f=lum(sm,sx,GW,GH),h=lum(hm,hx,HW,HH);hist.push({f,h});if(hist.length>6)hist.shift();
-  const m=mean(f);$("#lv i").style.width=Math.min(100,m/2.55)+"%";
-  if(moving()){hist=[];return}
-  if(hist.length<6||Date.now()<cool)return;
-  const o=hist[0].f,mo=mean(o),rel=(m-mo)/Math.max(mo,6);
-  let up=[],dn=[],upAll=0;
-  for(let i=0;i<f.length;i++){const d=f[i]-o[i];if(d>35){upAll++;if(f[i]>=210)up.push(i)}else if(d<-35&&o[i]>=180)dn.push(i)}
-  if(rel>.05&&up.length>=2&&upAll>dn.length*2){const strip=litStrip(hist[0].h,h);cool=Date.now()+2000;hist=[];if(strip.length>=4)fire(strip,new Set(up))}
-  else if(rel<-.06&&dn.length>=3&&dn.length>upAll*2){cool=Date.now()+1500;hist=[];off(new Set(dn))}
+  if(v.readyState<2)return;const h=lum(hm,hx,HW,HH);hist.push(h);if(hist.length>7)hist.shift();
+  let sat=0;for(const x of h)if(x>=235)sat++;$("#lv i").style.width=Math.min(100,mean(h)/2.55)+"%";
+  if(moving()){hist=[];setState("폰이 움직이는 중 · 잠깐 멈추면 다시 감시해요");return}
+  if(Date.now()>cool)setState(fx.some(e=>!e.dead)?"불이 켜져 있어요 · 끄면 선이 사라져요":"감시 중 · 스위치를 켜거나 꺼 보세요");
+  if(hist.length<7||Date.now()<cool)return;
+  const o=hist[0],on=[],offI=[];
+  /* 조명은 화면에서 가장 밝은 부분: 상위 2%만 후보로 */
+  const pct=a=>{const q=Float32Array.from(a).sort();return q[Math.floor(q.length*.98)]};
+  const tNow=Math.max(200,pct(h)-6),tOld=Math.max(200,pct(o)-6);
+  for(let i=0;i<h.length;i++){const d=h[i]-o[i];if(h[i]>=tNow&&d>=60)on.push(i);else if(o[i]>=tOld&&d<=-60)offI.push(i)}
+  const need=Math.max(6,h.length*.0015);
+  if(on.length>=need&&on.length>offI.length*3){const strip=litStrip(on);cool=Date.now()+1800;hist=[];if(strip.length>=4)fire(strip,new Set(on))}
+  else if(offI.length>=need&&offI.length>on.length*3){cool=Date.now()+1500;hist=[];off(new Set(offI))}
 }
-/* 새로 켜진 LED 띠만 정밀하게 골라냄 (고해상도에서 '새로 아주 밝아진' 픽셀) */
-function litStrip(o,h){
-  const m=new Uint8Array(HW*HH);let pk=[];
-  for(let i=0;i<h.length;i++){const d=h[i]-o[i];if(h[i]>=225&&d>=40){m[i]=1;pk.push([i,d])}}
-  const out=[];
-  for(const [i] of pk){const x=i%HW,y=(i/HW)|0;let nb=0;
+/* 새로 켜진 LED 띠: 외톨이 픽셀은 버리고 띠 모양만 남김 */
+function litStrip(idx){
+  const m=new Uint8Array(HW*HH);idx.forEach(i=>m[i]=1);const out=[];
+  for(const i of idx){const x=i%HW,y=(i/HW)|0;let nb=0;
     for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const xx=x+dx,yy=y+dy;if(xx>=0&&yy>=0&&xx<HW&&yy<HH&&m[yy*HW+xx])nb++}
     if(nb>=2)out.push([x,y])}
   return out.length>1800?out.filter((_,k)=>k%Math.ceil(out.length/1800)===0):out;
@@ -218,13 +224,13 @@ function fire(strip,grid){
   fx.push({p,segL,L,px,dist,maxd,links,grid,T0:T.slice(),t0:performance.now(),dead:0,ai:r.corner});
   if(fx.length>6)fx[0].dead=fx[0].dead||performance.now();
   zap();toast(r.corner?"⚡ 스위치 ON · 벽을 타고 천장 모서리를 따라":"⚡ 스위치 ON · 벽 속 전류가 이 조명으로");
-  $("#st").textContent="켜진 조명까지 벽 속 배선이 이어졌어요";
+  setState("켜진 조명까지 벽 속 배선이 이어졌어요");
 }
 function off(dark){
   let hit=fx.filter(e=>!e.dead&&[...e.grid].filter(i=>dark.has(i)).length>=Math.max(2,e.grid.size*.25));
   if(!hit.length){const live=fx.filter(e=>!e.dead);if(live.length)hit=[live[live.length-1]]}
   hit.forEach(e=>e.dead=performance.now());
-  if(hit.length){toast("스위치 OFF · 회로가 끊겼어요");$("#st").textContent="불이 꺼지면 선도 사라져요"}
+  if(hit.length)toast("스위치 OFF · 회로가 끊겼어요")
 }
 let tt;function toast(s){const e=$("#toast");e.textContent=s;e.classList.add("show");clearTimeout(tt);tt=setTimeout(()=>e.classList.remove("show"),2200)}
 
@@ -263,7 +269,8 @@ function zap(){if(!soundOn||!ac)return;try{const t=ac.currentTime,o=ac.createGai
   const n=ac.createBufferSource(),b=ac.createBuffer(1,ac.sampleRate*.25,ac.sampleRate),d=b.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/d.length,3)*(Math.random()<.3?1:.2);
   n.buffer=b;const ng=ac.createGain();ng.gain.value=.35;n.connect(ng).connect(ac.destination);n.start(t)}catch(e){}}
 
-/* 시연: 가짜 네모 조명 */
+/* 시연(주소 끝 ?demo 일 때만 버튼 보임) */
+if(params.has("demo"))$("#demo").hidden=false;
 $("#demo").onclick=()=>{const live=fx.filter(e=>!e.dead);if(live.length>=2){live.forEach(e=>e.dead=performance.now());return}
   const st=[],x0=Math.round(HW*(.25+Math.random()*.2)),y0=Math.round(HH*(.12+Math.random()*.12)),w=Math.round(HW*.3),h=Math.round(HH*.1);
   for(let x=x0;x<=x0+w;x++){st.push([x,y0]);st.push([x,y0+h])}for(let y=y0;y<=y0+h;y++){st.push([x0,y]);st.push([x0+w,y])}
