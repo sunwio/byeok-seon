@@ -19,8 +19,11 @@ video,canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
 #hud{position:fixed;left:0;right:0;top:0;padding:max(14px,env(safe-area-inset-top)) 16px 10px;background:linear-gradient(#000a,#0000);z-index:3;pointer-events:none}
 #hud .t{font:800 20px "Nanum Myeongjo",serif}
 #hud .s{font-size:13px;color:var(--dim)}
+#ai{display:inline-block;margin-top:4px;font:700 11px "Noto Sans KR";padding:2px 8px;border-radius:99px;background:#ffffff1a;color:var(--dim)}
+#ai.ok{background:#ff1f3d33;color:#ffd0d6}
 #bar{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;align-items:center;padding:10px 14px max(12px,env(safe-area-inset-bottom));background:linear-gradient(#0000,#000c);z-index:3}
-#bar button{font:700 14px "Noto Sans KR";color:var(--ink);background:#ffffff1f;border:1px solid #ffffff33;border-radius:10px;min-height:44px;padding:0 14px;backdrop-filter:blur(6px)}
+#bar button{font:700 14px "Noto Sans KR";color:var(--ink);background:#ffffff1f;border:1px solid #ffffff33;border-radius:10px;min-height:44px;padding:0 12px;backdrop-filter:blur(6px)}
+#bar button.act{background:#ff1f3d55;border-color:var(--red)}
 #lv{flex:1;height:6px;border-radius:3px;background:#ffffff22;overflow:hidden}#lv i{display:block;height:100%;width:0;background:var(--ink);transition:width .15s}
 #toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);font:700 16px "Noto Sans KR";background:#000b;border:1px solid var(--red);color:#fff;padding:10px 16px;border-radius:12px;opacity:0;transition:opacity .4s;z-index:4;white-space:nowrap}
 #toast.show{opacity:1}
@@ -29,24 +32,41 @@ video,canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
 <body>
 <video id="v" playsinline muted autoplay></video>
 <canvas id="c"></canvas>
-<div id="hud"><div class="t">벽 속의 선</div><div class="s" id="st">천장 조명이 보이게 비추고, 누군가 스위치를 누를 때까지 기다려 보세요</div></div>
-<div id="bar"><button id="snd">소리 켜짐</button><div id="lv"><i></i></div><button id="demo">시연</button></div>
+<div id="hud"><div class="t">벽 속의 선</div><div class="s" id="st">천장 조명이 보이게 비추고, 누군가 스위치를 누를 때까지 기다려 보세요</div><span id="ai">AI 준비 중</span></div>
+<div id="bar"><button id="snd">소리</button><button id="aib" class="act">AI 보기</button><div id="lv"><i></i></div><button id="demo">시연</button></div>
 <div id="toast"></div>
 
 <div id="intro">
   <h1>벽 속의 선</h1>
   <p>소프트303 천장의 조명은 출입문 옆 스위치 6개와 <b>벽 속의 전선</b>으로 이어져 있어요.</p>
-  <p>휴대폰으로 천장을 비추세요. 누군가 스위치를 누르는 순간, 보이지 않던 <b>빨간 전류</b>가 화면 위로 흘러 그 조명을 켭니다.</p>
+  <p>휴대폰으로 천장을 비추세요. 누군가 스위치를 누르는 순간, 보이지 않던 <b>빨간 전류</b>가 벽을 타고 올라가 그 조명을 켭니다.</p>
   <button id="go">카메라 켜기</button>
   <div id="err"></div>
   <p style="margin-top:18px;font-size:12px">증강현실과아트 기말 전시 · 경영학과 박선우</p>
 </div>
 
+<!-- AI: 화면을 벽/천장/바닥으로 나누는 공간 분할 모델 (SegFormer, ADE20K). 실패하면 AI 없이 동작 -->
+<script type="module">
+window.AI={ready:false};
+window.loadAI=async()=>{
+  try{
+    const T=await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.2");
+    T.env.allowLocalModels=false;
+    const seg=await T.pipeline("image-segmentation","Xenova/segformer-b0-finetuned-ade-512-512");
+    window.AI.run=async cv=>{const out=await seg(T.RawImage.fromCanvas(cv));const m={};out.forEach(o=>m[o.label]=o.mask);return m};
+    window.AI.ready=true;
+  }catch(e){window.AI.err=String(e&&e.message||e)}
+};
+</script>
+
 <script>
 {
 const $=s=>document.querySelector(s),v=$("#v"),c=$("#c"),g=c.getContext("2d");
-const GW=48;let GH=36;const sm=document.createElement("canvas"),sx=sm.getContext("2d",{willReadFrequently:true});
-let soundOn=true,ac=null,hist=[],cool=0,fx=[],dpr=Math.min(2,devicePixelRatio||1);
+const GW=48,HW=160,TW=128,AW=64;let GH=36,HH=120,TH=96,AH=48;
+const mk=()=>{const k=document.createElement("canvas");return[k,k.getContext("2d",{willReadFrequently:true})]};
+const [sm,sx]=mk(),[hm,hx]=mk(),[tc,tx]=mk(),[am,ax]=mk();
+let soundOn=true,ac=null,hist=[],cool=0,fx=[],dpr=Math.min(2,devicePixelRatio||1),showAI=true;
+const params=new URLSearchParams(location.search);
 
 function size(){c.width=innerWidth*dpr;c.height=innerHeight*dpr}
 addEventListener("resize",size);size();
@@ -55,8 +75,10 @@ $("#go").onclick=async()=>{
   try{const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"},width:{ideal:1280}},audio:false});
     v.srcObject=s;await v.play();$("#intro").remove();
     try{ac=new(window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}
-    GH=Math.max(16,Math.round(GW*(v.videoHeight||720)/(v.videoWidth||1280)));sm.width=GW;sm.height=GH;
-    TH=Math.max(24,Math.round(TW*(v.videoHeight||720)/(v.videoWidth||1280)));tc.width=TW;tc.height=TH;setInterval(track,50);setInterval(sense,100);requestAnimationFrame(loop);
+    const r=(v.videoHeight||720)/(v.videoWidth||1280);
+    GH=Math.round(GW*r);HH=Math.round(HW*r);TH=Math.round(TW*r);AH=Math.round(AW*r);
+    sm.width=GW;sm.height=GH;hm.width=HW;hm.height=HH;tc.width=TW;tc.height=TH;am.width=256;am.height=Math.round(256*r);
+    setInterval(track,50);setInterval(sense,100);requestAnimationFrame(loop);startAI();
   }catch(e){
     const ua=navigator.userAgent,inapp=/KAKAOTALK|Instagram|FBAN|NAVER|Line\//i.test(ua);
     let m="카메라를 켤 수 없어요. ";
@@ -68,15 +90,20 @@ $("#go").onclick=async()=>{
     else m+="("+(e&&e.name||"알 수 없는 오류")+")";
     $("#err").textContent=m}
 };
-$("#snd").onclick=()=>{soundOn=!soundOn;$("#snd").textContent=soundOn?"소리 켜짐":"소리 꺼짐"};
+$("#snd").onclick=()=>{soundOn=!soundOn;$("#snd").classList.toggle("act",!soundOn);$("#snd").textContent=soundOn?"소리":"음소거"};
+$("#aib").onclick=()=>{showAI=!showAI;$("#aib").classList.toggle("act",showAI)};
 
-/* 카메라 움직임 추적: 이전 프레임과 비교해 화면이 얼마나 밀렸는지 계산 */
-const TW=128;let TH=96,refG=null,base=[0,0],toff=[0,0],T=[0,0],lastT=[0,0],mvHist=[];
-const tc=document.createElement("canvas"),tx=tc.getContext("2d",{willReadFrequently:true});
+/* 화면 좌표 변환 (영상은 object-fit: cover) */
+function geo(){const vw=v.videoWidth||1,vh=v.videoHeight||1,k=Math.max(innerWidth/vw,innerHeight/vh);return{vw,vh,k,ox:(innerWidth-vw*k)/2,oy:(innerHeight-vh*k)/2}}
+const N2S=(nx,ny)=>{const q=geo();return[(q.ox+nx*q.vw*q.k)*dpr,(q.oy+ny*q.vh*q.k)*dpr]};
+const S2N=(x,y)=>{const q=geo();return[(x/dpr-q.ox)/(q.vw*q.k),(y/dpr-q.oy)/(q.vh*q.k)]};
+const shiftBy=dT=>{const q=geo();return[dT[0]/TW*q.vw*q.k*dpr,dT[1]/TH*q.vh*q.k*dpr]};
+
+/* ── 카메라 움직임 추적 ── */
+let refG=null,base=[0,0],toff=[0,0],T=[0,0],lastT=[0,0],mvHist=[];
 function grad(){tx.drawImage(v,0,0,TW,TH);const d=tx.getImageData(0,0,TW,TH).data,l=new Float32Array(TW*TH),gr=new Float32Array(TW*TH);
   for(let i=0;i<l.length;i++)l[i]=d[i*4]*.3+d[i*4+1]*.59+d[i*4+2]*.11;
   for(let y=1;y<TH-1;y++)for(let x=1;x<TW-1;x++){const i=y*TW+x;gr[i]=Math.min(80,Math.abs(l[i+1]-l[i-1])+Math.abs(l[i+TW]-l[i-TW]))}return gr}
-/* 기준 프레임과 비교해서 화면이 얼마나 밀렸는지(서브픽셀까지) 계산 */
 function track(){
   if(v.readyState<2)return;const gr=grad();
   if(!refG){refG=gr;return}
@@ -84,7 +111,7 @@ function track(){
   for(let dy=cy-5;dy<=cy+5;dy++)for(let dx=cx-5;dx<=cx+5;dx++){if(Math.abs(dx)>R||Math.abs(dy)>R)continue;let sum=0;
     for(let y=M;y<TH-M;y+=2)for(let x=M;x<TW-M;x+=2)sum+=Math.abs(gr[y*TW+x]-refG[(y-dy)*TW+(x-dx)]);
     S[dx+","+dy]=sum;if(sum<best){best=sum;bx=dx;by=dy}}
-  const sub=(a,c,b)=>{if(a===undefined||b===undefined)return 0;const d=a-2*c+b;return d>0?Math.max(-.5,Math.min(.5,(a-b)/(2*d))):0};
+  const sub=(a,c_,b)=>{if(a===undefined||b===undefined)return 0;const d=a-2*c_+b;return d>0?Math.max(-.5,Math.min(.5,(a-b)/(2*d))):0};
   const fx_=bx+sub(S[(bx-1)+","+by],best,S[(bx+1)+","+by]),fy_=by+sub(S[bx+","+(by-1)],best,S[bx+","+(by+1)]);
   toff=[fx_,fy_];
   if(Math.abs(bx)>=R-4||Math.abs(by)>=R-4){base=[base[0]+fx_,base[1]+fy_];toff=[0,0];refG=gr}
@@ -92,51 +119,106 @@ function track(){
   mvHist.push(Math.hypot(T[0]-lastT[0],T[1]-lastT[1]));if(mvHist.length>12)mvHist.shift();lastT=T.slice();
 }
 const moving=()=>mvHist.slice(-8).reduce((a,b)=>a+b,0)>2.5;
-function shift(e){const vw=v.videoWidth||1,vh=v.videoHeight||1,k=Math.max(innerWidth/vw,innerHeight/vh)*dpr;
-  return[(T[0]-e.T0[0])/TW*vw*k,(T[1]-e.T0[1])/TH*vh*k]}
 
-/* map grid cell -> screen px (video shown with object-fit: cover) */
-function toScr(gx,gy){const vw=v.videoWidth||1,vh=v.videoHeight||1,k=Math.max(innerWidth/vw,innerHeight/vh);
-  const ox=(innerWidth-vw*k)/2,oy=(innerHeight-vh*k)/2;return[(ox+(gx+.5)/GW*vw*k)*dpr,(oy+(gy+.5)/GH*vh*k)*dpr]}
-
-function frame(){sx.drawImage(v,0,0,GW,GH);const d=sx.getImageData(0,0,GW,GH).data,a=new Float32Array(GW*GH);
+/* ── 불 켜짐 감지 ── */
+function lum(cv,cx_,w,h){cx_.drawImage(v,0,0,w,h);const d=cx_.getImageData(0,0,w,h).data,a=new Float32Array(w*h);
   for(let i=0;i<a.length;i++)a[i]=d[i*4]*.3+d[i*4+1]*.59+d[i*4+2]*.11;return a}
 const mean=a=>{let s=0;for(const x of a)s+=x;return s/a.length};
-
 function sense(){
-  if(v.readyState<2)return;const f=frame();hist.push(f);if(hist.length>6)hist.shift();
+  if(v.readyState<2)return;const f=lum(sm,sx,GW,GH),h=lum(hm,hx,HW,HH);hist.push({f,h});if(hist.length>6)hist.shift();
   const m=mean(f);$("#lv i").style.width=Math.min(100,m/2.55)+"%";
   if(moving()){hist=[];return}
   if(hist.length<6||Date.now()<cool)return;
-  const o=hist[0],mo=mean(o),rel=(m-mo)/Math.max(mo,6);
+  const o=hist[0].f,mo=mean(o),rel=(m-mo)/Math.max(mo,6);
   let up=[],dn=[],upAll=0;
-  for(let i=0;i<f.length;i++){const d=f[i]-o[i];if(d>35){upAll++;if(f[i]>=210)up.push([i,d])}else if(d<-35&&o[i]>=180)dn.push(i)}
-  up=up.sort((a,b)=>b[1]-a[1]).slice(0,140).map(q=>q[0]);
-  if(rel>.05&&up.length>=3&&upAll>dn.length*2){cool=Date.now()+2000;hist=[];fire(up.map(i=>[i%GW,(i/GW)|0]))}
+  for(let i=0;i<f.length;i++){const d=f[i]-o[i];if(d>35){upAll++;if(f[i]>=210)up.push(i)}else if(d<-35&&o[i]>=180)dn.push(i)}
+  if(rel>.05&&up.length>=2&&upAll>dn.length*2){const strip=litStrip(hist[0].h,h);cool=Date.now()+2000;hist=[];if(strip.length>=4)fire(strip,new Set(up))}
   else if(rel<-.06&&dn.length>=3&&dn.length>upAll*2){cool=Date.now()+1500;hist=[];off(new Set(dn))}
 }
-
-/* 벽을 타고 올라가 천장을 따라 조명까지: 직각으로 꺾이는 배선 */
-function route(entry){
-  const W=c.width,H=c.height,left=entry[0]<W/2,x0=left?W*.05:W*.95;
-  const wob=()=>(Math.random()-.5)*3*dpr,pts=[[x0,H*1.6]];
-  for(let y=H*1.5;y>entry[1];y-=H/14)pts.push([x0+wob(),y]);         /* 벽을 타고 위로 */
-  pts.push([x0,entry[1]]);
-  const n=10;for(let k=1;k<=n;k++)pts.push([x0+(entry[0]-x0)*k/n,entry[1]+wob()]); /* 천장을 따라 옆으로 */
-  return pts;
+/* 새로 켜진 LED 띠만 정밀하게 골라냄 (고해상도에서 '새로 아주 밝아진' 픽셀) */
+function litStrip(o,h){
+  const m=new Uint8Array(HW*HH);let pk=[];
+  for(let i=0;i<h.length;i++){const d=h[i]-o[i];if(h[i]>=225&&d>=40){m[i]=1;pk.push([i,d])}}
+  const out=[];
+  for(const [i] of pk){const x=i%HW,y=(i/HW)|0;let nb=0;
+    for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const xx=x+dx,yy=y+dy;if(xx>=0&&yy>=0&&xx<HW&&yy<HH&&m[yy*HW+xx])nb++}
+    if(nb>=2)out.push([x,y])}
+  return out.length>1800?out.filter((_,k)=>k%Math.ceil(out.length/1800)===0):out;
 }
-function fire(cells){
-  const px=cells.map(q=>toScr(q[0],q[1])),W=c.width;
+
+/* ── AI: 벽·천장 인식 ── */
+let seg=null,aiBusy=false;
+function startAI(){
+  if(params.has("mockai")){window.AI={ready:true,run:async()=>mockSeg()}}
+  else if(window.loadAI)window.loadAI();
+  const t=setInterval(()=>{
+    if(window.AI.ready){$("#ai").textContent="AI 벽·천장 인식 켜짐";$("#ai").classList.add("ok");clearInterval(t);aiTick();setInterval(aiTick,2500)}
+    else if(window.AI.err){$("#ai").textContent="AI 없이 동작 중";clearInterval(t)}
+    else $("#ai").textContent="AI 불러오는 중…";
+  },500);
+}
+async function aiTick(){
+  if(aiBusy||v.readyState<2||moving())return;aiBusy=true;
+  try{const T0=T.slice();ax.drawImage(v,0,0,am.width,am.height);const masks=await window.AI.run(am);
+    const lab=new Uint8Array(AW*AH);
+    const put=(name,val)=>{const mm=masks[name];if(!mm)return;for(let y=0;y<AH;y++)for(let x=0;x<AW;x++){const sx_=Math.floor((x+.5)/AW*mm.width),sy_=Math.floor((y+.5)/AH*mm.height);if(mm.data[sy_*mm.width+sx_]>127)lab[y*AW+x]=val}};
+    put("wall",1);put("ceiling",2);put("floor",3);
+    seg={lab,T:T0,at:Date.now(),edge:boundary(lab)};
+  }catch(e){}
+  aiBusy=false;
+}
+/* 벽 위쪽 끝이 천장과 만나는 선(모서리) */
+function boundary(lab){
+  const b=new Array(AW).fill(null);
+  for(let x=0;x<AW;x++)for(let y=2;y<AH;y++){if(lab[y*AW+x]===1){let ceil=false;for(let k=1;k<=3;k++)if(lab[(y-k)*AW+x]===2)ceil=true;if(ceil){b[x]=y;break}}}
+  const s=b.slice();for(let x=0;x<AW;x++){if(b[x]===null)continue;const w=[];for(let k=-2;k<=2;k++){const q=b[x+k];if(q!=null)w.push(q)}w.sort((a,c_)=>a-c_);s[x]=w[w.length>>1]}
+  return s;
+}
+const segFresh=()=>seg&&Date.now()-seg.at<20000;
+/* 시험용 가짜 AI 결과 (주소 끝에 ?mockai) */
+function mockSeg(){const W_=256,H_=am.height,mk_=f=>{const d=new Uint8Array(W_*H_);for(let y=0;y<H_;y++)for(let x=0;x<W_;x++)d[y*W_+x]=f(x/W_,y/H_)?255:0;return{data:d,width:W_,height:H_}};
+  const cl=(x,y)=>y<.42-.12*Math.abs(x-.5);return{ceiling:mk_((x,y)=>cl(x,y)),wall:mk_((x,y)=>!cl(x,y)&&y<.62),floor:mk_((x,y)=>y>=.62)}}
+
+/* ── 배선 경로 ── */
+function routeAI(entryS){
+  const dT=[T[0]-seg.T[0],T[1]-seg.T[1]],sh=shiftBy(dT);
+  const en=S2N(entryS[0]-sh[0],entryS[1]-sh[1]),ex=en[0]*AW,ey=en[1]*AH,b=seg.edge,lab=seg.lab;
+  const W_=c.width,vis=x=>{const sx_=N2S((x+.5)/AW,.5)[0]+sh[0];return sx_>W_*.08&&sx_<W_*.92};
+  const cols=[];for(let x=0;x<AW;x++)if(b[x]!==null&&vis(x))cols.push(x);
+  if(cols.length<AW*.12)return null;
+  const left=ex<AW/2,side=cols.filter(x=>left?x<ex:x>ex);
+  const pool=side.length?side:cols,want=left?Math.max(4,ex*.35):Math.min(AW-5,AW-(AW-ex)*.35);
+  let xs=pool.reduce((a,x)=>Math.abs(x-want)<Math.abs(a-want)?x:a,pool[0]);
+  let yb=b[xs];while(yb+1<AH&&lab[(yb+1)*AW+xs]===1)yb++;
+  const pts=[[xs+.5,Math.min(AH+6,yb+1+(yb>=AH-2?6:0))]];
+  for(let y=yb;y>b[xs];y-=2)pts.push([xs+.5,y]);
+  const dir=ex>xs?1:-1;let bestX=xs,bestD=1e9;
+  for(let x=xs;dir>0?x<=Math.min(AW-1,ex):x>=Math.max(0,ex);x+=dir){if(b[x]===null)continue;pts.push([x+.5,b[x]-.3]);const d=Math.hypot(x-ex,b[x]-ey);if(d<bestD){bestD=d;bestX=x}}
+  while(pts.length>2&&Math.abs(pts[pts.length-1][0]-.5-bestX)>.1&&dir*(pts[pts.length-1][0]-.5-bestX)>0)pts.pop();
+  const out=pts.map(([x,y])=>{const s=N2S(x/AW,y/AH);return[s[0]+sh[0],s[1]+sh[1]]});
+  out.push(entryS);return{pts:out,corner:true};
+}
+function routeBasic(entry){
+  const W=c.width,H=c.height,left=entry[0]<W/2,x0=left?W*.05:W*.95,pts=[[x0,H*1.6]];
+  for(let y=H*1.5;y>entry[1];y-=H/14)pts.push([x0,y]);
+  pts.push([x0,entry[1]]);for(let k=1;k<=10;k++)pts.push([x0+(entry[0]-x0)*k/10,entry[1]]);
+  return{pts,corner:false};
+}
+
+/* ── 효과 ── */
+function fire(strip,grid){
+  const px=strip.map(([x,y])=>N2S((x+.5)/HW,(y+.5)/HH)),W=c.width;
   let cx=0;px.forEach(p=>cx+=p[0]);cx/=px.length;
   const left=cx<W/2,ei=px.reduce((b,p,i)=>(left?p[0]<px[b][0]:p[0]>px[b][0])?i:b,0),entry=px[ei];
-  const p=route(entry);let L=0;const seg=[0];for(let i=1;i<p.length;i++){L+=Math.hypot(p[i][0]-p[i-1][0],p[i][1]-p[i-1][1]);seg.push(L)}
-  /* 조명 위 빨간 선: 도착점에서 가까운 순서로 번져 나감 */
+  const r=(segFresh()&&routeAI(entry))||routeBasic(entry),p=r.pts;
+  let L=0;const segL=[0];for(let i=1;i<p.length;i++){L+=Math.hypot(p[i][0]-p[i-1][0],p[i][1]-p[i-1][1]);segL.push(L)}
   const dist=px.map(q=>Math.hypot(q[0]-entry[0],q[1]-entry[1])),maxd=Math.max(1,...dist);
-  const key=new Map(cells.map((q,i)=>[q[0]+","+q[1],i])),links=[];
-  cells.forEach(([x,y],i)=>[[1,0],[0,1],[1,1],[1,-1]].forEach(([a,b])=>{const j=key.get((x+a)+","+(y+b));if(j!==undefined)links.push([i,j])}));
-  fx.push({p,seg,L,px,dist,maxd,links,grid:new Set(cells.map(q=>q[1]*GW+q[0])),T0:[T[0],T[1]],t0:performance.now(),dead:0});
+  const key=new Map(strip.map((q,i)=>[q[0]+","+q[1],i])),links=[];
+  strip.forEach(([x,y],i)=>[[1,0],[0,1],[1,1],[1,-1]].forEach(([a,b])=>{const j=key.get((x+a)+","+(y+b));if(j!==undefined)links.push([i,j])}));
+  fx.push({p,segL,L,px,dist,maxd,links,grid,T0:T.slice(),t0:performance.now(),dead:0,ai:r.corner});
   if(fx.length>6)fx[0].dead=fx[0].dead||performance.now();
-  zap();toast("⚡ 스위치 ON · 벽 속 전류가 이 조명으로");$("#st").textContent="켜진 조명까지 벽 속 배선이 이어졌어요";
+  zap();toast(r.corner?"⚡ 스위치 ON · 벽을 타고 천장 모서리를 따라":"⚡ 스위치 ON · 벽 속 전류가 이 조명으로");
+  $("#st").textContent="켜진 조명까지 벽 속 배선이 이어졌어요";
 }
 function off(dark){
   let hit=fx.filter(e=>!e.dead&&[...e.grid].filter(i=>dark.has(i)).length>=Math.max(2,e.grid.size*.25));
@@ -146,30 +228,31 @@ function off(dark){
 }
 let tt;function toast(s){const e=$("#toast");e.textContent=s;e.classList.add("show");clearTimeout(tt);tt=setTimeout(()=>e.classList.remove("show"),2200)}
 
-const CLIMB=1.3,FILL=.7;
+const CLIMB=1.4,FILL=.8;
 function loop(now){
   g.clearRect(0,0,c.width,c.height);g.lineCap="round";g.lineJoin="round";
+  /* AI가 찾은 벽-천장 모서리 */
+  if(showAI&&segFresh()){const sh=shiftBy([T[0]-seg.T[0],T[1]-seg.T[1]]);g.save();g.translate(sh[0],sh[1]);
+    g.setLineDash([6*dpr,8*dpr]);g.strokeStyle="rgba(255,255,255,.55)";g.lineWidth=1.5*dpr;g.beginPath();let on_=false;
+    seg.edge.forEach((y,x)=>{if(y===null){on_=false;return}const s=N2S((x+.5)/AW,y/AH);on_?g.lineTo(...s):g.moveTo(...s);on_=true});g.stroke();g.restore()}
   fx=fx.filter(e=>!(e.dead&&now-e.dead>900));
   for(const e of fx){
     const age=(now-e.t0)/1000,grow=Math.min(1,age/CLIMB),fill=Math.min(1,Math.max(0,(age-CLIMB)/FILL));
-    g.save();const sh=shift(e);g.translate(sh[0],sh[1]);
+    g.save();const sh=shiftBy([T[0]-e.T0[0],T[1]-e.T0[1]]);g.translate(sh[0],sh[1]);
     g.globalAlpha=e.dead?Math.max(0,1-(now-e.dead)/900):1;
     const len=e.L*(grow<1?(1-Math.pow(1-grow,2)):1);
-    /* 배선 */
     g.beginPath();let head=e.p[0];g.moveTo(...e.p[0]);
-    for(let i=1;i<e.p.length;i++){if(e.seg[i]<=len){g.lineTo(...e.p[i]);head=e.p[i]}else{const t=(len-e.seg[i-1])/(e.seg[i]-e.seg[i-1]);head=[e.p[i-1][0]+(e.p[i][0]-e.p[i-1][0])*t,e.p[i-1][1]+(e.p[i][1]-e.p[i-1][1])*t];g.lineTo(...head);break}}
+    for(let i=1;i<e.p.length;i++){if(e.segL[i]<=len){g.lineTo(...e.p[i]);head=e.p[i]}else{const t=(len-e.segL[i-1])/(e.segL[i]-e.segL[i-1]);head=[e.p[i-1][0]+(e.p[i][0]-e.p[i-1][0])*t,e.p[i-1][1]+(e.p[i][1]-e.p[i-1][1])*t];g.lineTo(...head);break}}
     g.shadowColor="#ff1f3d";g.shadowBlur=22*dpr;g.strokeStyle="#ff1f3d";g.lineWidth=5*dpr;g.stroke();
     g.shadowBlur=0;g.strokeStyle="#ffd0d6";g.lineWidth=1.6*dpr;g.stroke();
     if(grow<1){g.fillStyle="#fff";g.shadowColor="#ff1f3d";g.shadowBlur=30*dpr;g.beginPath();g.arc(head[0],head[1],7*dpr,0,7);g.fill();g.shadowBlur=0}
-    /* 전류가 흐르는 점선 */
     if(grow>=1){g.save();g.setLineDash([10*dpr,26*dpr]);g.lineDashOffset=-now/12;g.strokeStyle="#fff";g.lineWidth=2.4*dpr;g.shadowColor="#ff1f3d";g.shadowBlur=12*dpr;
       g.beginPath();g.moveTo(...e.p[0]);e.p.forEach(q=>g.lineTo(...q));g.stroke();g.restore()}
-    /* 켜진 조명 위에 빨간 선 */
-    if(fill>0){const r=fill*e.maxd*1.05,pulse=.75+.25*Math.sin(now/220),on=i=>e.dist[i]<=r;
-      g.strokeStyle=`rgba(255,31,61,${pulse})`;g.shadowColor="#ff1f3d";g.shadowBlur=18*dpr;g.lineWidth=6*dpr;
-      g.beginPath();e.links.forEach(([i,j])=>{if(on(i)&&on(j)){g.moveTo(...e.px[i]);g.lineTo(...e.px[j])}});g.stroke();
-      g.shadowBlur=0;g.strokeStyle="#ffe0e4";g.lineWidth=1.6*dpr;g.stroke();
-      g.fillStyle="#ff1f3d";e.px.forEach((q,i)=>{if(on(i)){g.beginPath();g.arc(q[0],q[1],3*dpr,0,7);g.fill()}})}
+    /* 켜진 LED 띠 위에 빨간 선 */
+    if(fill>0){const r=fill*e.maxd*1.05,pulse=.8+.2*Math.sin(now/220),on=i=>e.dist[i]<=r;
+      g.beginPath();e.links.forEach(([i,j])=>{if(on(i)&&on(j)){g.moveTo(...e.px[i]);g.lineTo(...e.px[j])}});
+      g.strokeStyle=`rgba(255,31,61,${pulse})`;g.shadowColor="#ff1f3d";g.shadowBlur=16*dpr;g.lineWidth=5*dpr;g.stroke();
+      g.shadowBlur=0;g.strokeStyle="#ffe6e9";g.lineWidth=1.4*dpr;g.stroke()}
     g.restore();
   }
   g.globalAlpha=1;requestAnimationFrame(loop);
@@ -180,10 +263,11 @@ function zap(){if(!soundOn||!ac)return;try{const t=ac.currentTime,o=ac.createGai
   const n=ac.createBufferSource(),b=ac.createBuffer(1,ac.sampleRate*.25,ac.sampleRate),d=b.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/d.length,3)*(Math.random()<.3?1:.2);
   n.buffer=b;const ng=ac.createGain();ng.gain.value=.35;n.connect(ng).connect(ac.destination);n.start(t)}catch(e){}}
 
+/* 시연: 가짜 네모 조명 */
 $("#demo").onclick=()=>{const live=fx.filter(e=>!e.dead);if(live.length>=2){live.forEach(e=>e.dead=performance.now());return}
-  const cells=[],y0=Math.round(GH*(.15+Math.random()*.15)),x0=Math.round(GW*(.25+Math.random()*.2)),w=Math.round(GW*.3),h=Math.round(GH*.12);
-  for(let x=x0;x<=x0+w;x++){cells.push([x,y0]);cells.push([x,y0+h])}for(let y=y0;y<=y0+h;y++){cells.push([x0,y]);cells.push([x0+w,y])}
-  fire(cells)};
+  const st=[],x0=Math.round(HW*(.25+Math.random()*.2)),y0=Math.round(HH*(.12+Math.random()*.12)),w=Math.round(HW*.3),h=Math.round(HH*.1);
+  for(let x=x0;x<=x0+w;x++){st.push([x,y0]);st.push([x,y0+h])}for(let y=y0;y<=y0+h;y++){st.push([x0,y]);st.push([x0+w,y])}
+  fire(st,new Set())};
 }
 </script>
 </body>
