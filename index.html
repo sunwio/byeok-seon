@@ -72,7 +72,7 @@ window.loadAI=async()=>{
     const r=await Promise.race([call({init:true}),timer]);
     if(!r.ready)throw new Error(r.err||"worker");
     let fails=0;
-    window.AI.run=async cv=>{const d=cv.getContext("2d").getImageData(0,0,cv.width,cv.height);const r=await call({w:cv.width,h:cv.height,buf:d.data.buffer},[d.data.buffer]);
+    window.AI.run=async cv=>{const d=cv.getContext("2d").getImageData(0,0,cv.width,cv.height);const r=await Promise.race([call({w:cv.width,h:cv.height,buf:d.data.buffer},[d.data.buffer]),new Promise(z=>setTimeout(()=>z({err:"timeout"}),15000))]);
       if(r.err){if(++fails>=2&&!window.AI.fallback){window.AI.fallback=true;wk.terminate();window.AI.run=async()=>{throw new Error("switching")};mainThread().catch(()=>{})}throw new Error(r.err)}return r.m};
     window.AI.ready=true;window.AI.worker=true;
   }catch(e){
