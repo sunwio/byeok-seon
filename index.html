@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>벽 속의 선</title>
+<link href="https://fonts.googleapis.com/css2?family=Nanum+Myeongjo:wght@800&family=Noto+Sans+KR:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--red:#ff1f3d;--ink:#f3efe7;--dim:#a39d93}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#000;color:var(--ink);font:15px/1.5 "Noto Sans KR",system-ui,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none}
+video,canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
+#intro{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:center;padding:32px max(28px,env(safe-area-inset-left));background:#0b0b0c;z-index:5}
+#intro h1{font:800 44px/1.05 "Nanum Myeongjo",serif;margin:0 0 14px}
+#intro p{color:var(--dim);margin:0 0 10px;max-width:30em}
+#intro b{color:var(--red)}
+#go{margin-top:22px;font:700 18px "Noto Sans KR";color:#fff;background:var(--red);border:0;border-radius:14px;min-height:56px;width:100%;max-width:360px}
+#err{color:var(--red);min-height:1.5em;margin-top:10px}
+#hud{position:fixed;left:0;right:0;top:0;padding:max(14px,env(safe-area-inset-top)) 16px 10px;background:linear-gradient(#000a,#0000);z-index:3;pointer-events:none}
+#hud .t{font:800 20px "Nanum Myeongjo",serif}
+#hud .s{font-size:13px;color:var(--dim)}
+#bar{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;align-items:center;padding:10px 14px max(12px,env(safe-area-inset-bottom));background:linear-gradient(#0000,#000c);z-index:3}
+#bar button{font:700 14px "Noto Sans KR";color:var(--ink);background:#ffffff1f;border:1px solid #ffffff33;border-radius:10px;min-height:44px;padding:0 14px;backdrop-filter:blur(6px)}
+#lv{flex:1;height:6px;border-radius:3px;background:#ffffff22;overflow:hidden}#lv i{display:block;height:100%;width:0;background:var(--ink);transition:width .15s}
+#toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);font:700 16px "Noto Sans KR";background:#000b;border:1px solid var(--red);color:#fff;padding:10px 16px;border-radius:12px;opacity:0;transition:opacity .4s;z-index:4;white-space:nowrap}
+#toast.show{opacity:1}
+</style>
+</head>
+<body>
+<video id="v" playsinline muted autoplay></video>
+<canvas id="c"></canvas>
+<div id="hud"><div class="t">벽 속의 선</div><div class="s" id="st">천장을 비추고, 누군가 스위치를 누를 때까지 기다려 보세요</div></div>
+<div id="bar"><button id="snd">소리 켜짐</button><div id="lv"><i></i></div><button id="demo">시연</button></div>
+<div id="toast"></div>
+
+<div id="intro">
+  <h1>벽 속의 선</h1>
+  <p>소프트303 천장의 조명은 출입문 옆 스위치 6개와 <b>벽 속의 전선</b>으로 이어져 있어요.</p>
+  <p>휴대폰으로 천장을 비추세요. 누군가 스위치를 누르는 순간, 보이지 않던 <b>빨간 전류</b>가 화면 위로 흘러 그 조명을 켭니다.</p>
+  <button id="go">카메라 켜기</button>
+  <div id="err"></div>
+  <p style="margin-top:18px;font-size:12px">증강현실과아트 기말 전시 · 경영학과 박선우</p>
+</div>
+
+<script>
+{
+const $=s=>document.querySelector(s),v=$("#v"),c=$("#c"),g=c.getContext("2d");
+const GW=48;let GH=36;const sm=document.createElement("canvas"),sx=sm.getContext("2d",{willReadFrequently:true});
+let soundOn=true,ac=null,hist=[],cool=0,fx=[],dpr=Math.min(2,devicePixelRatio||1);
+
+function size(){c.width=innerWidth*dpr;c.height=innerHeight*dpr}
+addEventListener("resize",size);size();
+
+$("#go").onclick=async()=>{
+  try{const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"},width:{ideal:1280}},audio:false});
+    v.srcObject=s;await v.play();$("#intro").remove();
+    try{ac=new(window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}
+    GH=Math.max(16,Math.round(GW*(v.videoHeight||720)/(v.videoWidth||1280)));sm.width=GW;sm.height=GH;
+    setInterval(sense,100);requestAnimationFrame(loop);
+  }catch(e){
+    const ua=navigator.userAgent,inapp=/KAKAOTALK|Instagram|FBAN|NAVER|Line\//i.test(ua);
+    let m="카메라를 켤 수 없어요. ";
+    if(!window.isSecureContext||!navigator.mediaDevices)m+="https 주소로 열어야 카메라가 켜져요. (파일을 직접 열거나 미리보기에서는 안 돼요)";
+    else if(inapp)m+="카카오톡·인스타 안의 브라우저에서는 안 돼요. 오른쪽 위 메뉴 → '다른 브라우저로 열기'(크롬/사파리)를 눌러 주세요.";
+    else if(e&&e.name==="NotAllowedError")m+="카메라 권한이 막혀 있어요. 주소창 왼쪽 자물쇠(또는 '가가') → 카메라 허용 후 새로고침해 주세요.";
+    else if(e&&e.name==="NotFoundError")m+="이 기기에서 카메라를 찾지 못했어요.";
+    else if(e&&e.name==="NotReadableError")m+="다른 앱이 카메라를 쓰고 있어요. 카메라 앱을 닫고 다시 시도해 주세요.";
+    else m+="("+(e&&e.name||"알 수 없는 오류")+")";
+    $("#err").textContent=m}
+};
+$("#snd").onclick=()=>{soundOn=!soundOn;$("#snd").textContent=soundOn?"소리 켜짐":"소리 꺼짐"};
+
+/* map grid cell -> screen px (video shown with object-fit: cover) */
+function toScr(gx,gy){const vw=v.videoWidth||1,vh=v.videoHeight||1,k=Math.max(innerWidth/vw,innerHeight/vh);
+  const ox=(innerWidth-vw*k)/2,oy=(innerHeight-vh*k)/2;return[(ox+(gx+.5)/GW*vw*k)*dpr,(oy+(gy+.5)/GH*vh*k)*dpr]}
+
+function frame(){sx.drawImage(v,0,0,GW,GH);const d=sx.getImageData(0,0,GW,GH).data,a=new Float32Array(GW*GH);
+  for(let i=0;i<a.length;i++)a[i]=d[i*4]*.3+d[i*4+1]*.59+d[i*4+2]*.11;return a}
+const mean=a=>{let s=0;for(const x of a)s+=x;return s/a.length};
+
+function sense(){
+  if(v.readyState<2)return;const f=frame();hist.push(f);if(hist.length>6)hist.shift();
+  const m=mean(f);$("#lv i").style.width=Math.min(100,m/2.55)+"%";
+  if(hist.length<6||Date.now()<cool)return;
+  const o=hist[0],mo=mean(o),rel=(m-mo)/Math.max(mo,6);
+  let up=[],dn=0;
+  let upAll=0;
+  for(let i=0;i<f.length;i++){const d=f[i]-o[i];if(d>35){upAll++;if(f[i]>=215)up.push([i,d])}else if(d<-35)dn++}
+  up=up.sort((a,b)=>b[1]-a[1]).slice(0,70).map(q=>q[0]);
+  if(rel>.05&&up.length>=3&&upAll>dn*2){cool=Date.now()+2200;hist=[];fire(up.map(i=>[i%GW,(i/GW)|0]),"on")}
+  else if(rel<-.08&&dn>upAll*2){cool=Date.now()+1500;hist=[];off()}
+}
+
+/* lightning path from bottom edge (wall switch side) to the new light */
+function path(target){
+  const W=c.width,H=c.height,s=[W*(.75+Math.random()*.2),H+10];
+  const pts=[s,[s[0],H*.62+Math.random()*H*.1]];
+  const mid=[(pts[1][0]+target[0])/2+(Math.random()-.5)*W*.15,Math.min(pts[1][1],target[1])+(Math.random()-.3)*H*.12];
+  pts.push(mid,target);
+  const out=[];for(let k=0;k<pts.length-1;k++){const[a,b]=[pts[k],pts[k+1]];const n=14;
+    for(let j=0;j<n;j++){const t=j/n,jit=(j&&j<n-1)?8*dpr:0;out.push([a[0]+(b[0]-a[0])*t+(Math.random()-.5)*jit,a[1]+(b[1]-a[1])*t+(Math.random()-.5)*jit])}}
+  out.push(target);return out;
+}
+function fire(cells,kind){
+  const px=cells.map(q=>toScr(q[0],q[1]));
+  let cx=0,cy=0;px.forEach(p=>{cx+=p[0];cy+=p[1]});cx/=px.length;cy/=px.length;
+  const p=path([cx,cy]);let L=0;const seg=[0];for(let i=1;i<p.length;i++){L+=Math.hypot(p[i][0]-p[i-1][0],p[i][1]-p[i-1][1]);seg.push(L)}
+  const key=new Set(cells.map(q=>q[0]+","+q[1])),links=[];
+  cells.forEach(([x,y])=>[[1,0],[0,1],[1,1],[1,-1]].forEach(([a,b])=>{if(key.has((x+a)+","+(y+b)))links.push([toScr(x,y),toScr(x+a,y+b)])}));
+  fx.push({p,seg,L,cells:px,links,t0:performance.now(),dead:0});if(fx.length>4)fx.shift();
+  zap();toast("⚡ 스위치 ON · 벽 속 전류가 이 조명으로");$("#st").textContent="방금 켜진 조명을 찾았어요 · 빨간 선이 그 회로예요";
+}
+function off(){fx.forEach(e=>e.dead=e.dead||performance.now());toast("스위치 OFF · 회로가 끊겼어요");$("#st").textContent="불이 꺼졌어요. 다른 스위치를 눌러 보세요"}
+let tt;function toast(s){const e=$("#toast");e.textContent=s;e.classList.add("show");clearTimeout(tt);tt=setTimeout(()=>e.classList.remove("show"),2200)}
+
+function loop(now){
+  g.clearRect(0,0,c.width,c.height);g.lineCap="round";g.lineJoin="round";
+  fx=fx.filter(e=>!(e.dead&&now-e.dead>900)&&now-e.t0<14000);
+  for(const e of fx){
+    const age=(now-e.t0)/1000,grow=Math.min(1,age/.7),fade=e.dead?Math.max(0,1-(now-e.dead)/900):Math.min(1,Math.max(0,(14-age)/3)),len=e.L*grow;
+    g.globalAlpha=fade;
+    /* wire */
+    g.beginPath();let head=e.p[0];g.moveTo(...e.p[0]);
+    for(let i=1;i<e.p.length;i++){if(e.seg[i]<=len){g.lineTo(...e.p[i]);head=e.p[i]}else{const t=(len-e.seg[i-1])/(e.seg[i]-e.seg[i-1]);head=[e.p[i-1][0]+(e.p[i][0]-e.p[i-1][0])*t,e.p[i-1][1]+(e.p[i][1]-e.p[i-1][1])*t];g.lineTo(...head);break}}
+    g.shadowColor="#ff1f3d";g.shadowBlur=22*dpr;g.strokeStyle="#ff1f3d";g.lineWidth=5*dpr;g.stroke();
+    g.shadowBlur=0;g.strokeStyle="#ffd0d6";g.lineWidth=1.6*dpr;g.stroke();
+    /* flowing current: moving dashes */
+    if(grow>=1){g.save();g.setLineDash([10*dpr,26*dpr]);g.lineDashOffset=-now/12;g.strokeStyle="#fff";g.lineWidth=2.4*dpr;g.shadowColor="#ff1f3d";g.shadowBlur=12*dpr;
+      g.beginPath();g.moveTo(...e.p[0]);e.p.forEach(q=>g.lineTo(...q));g.stroke();g.restore()}
+    /* spark head */
+    if(grow<1){g.fillStyle="#fff";g.shadowColor="#ff1f3d";g.shadowBlur=30*dpr;g.beginPath();g.arc(head[0],head[1],7*dpr,0,7);g.fill();g.shadowBlur=0}
+    /* lit cells outlined in red */
+    if(grow>=1){const pulse=.55+.45*Math.sin(now/180);g.strokeStyle=`rgba(255,31,61,${pulse})`;g.lineWidth=2*dpr;g.shadowColor="#ff1f3d";g.shadowBlur=14*dpr;
+      g.lineWidth=4*dpr;g.beginPath();e.links.forEach(([a,b])=>{g.moveTo(...a);g.lineTo(...b)});g.stroke();
+      g.fillStyle=`rgba(255,31,61,${pulse})`;e.cells.forEach(q=>{g.beginPath();g.arc(q[0],q[1],2.5*dpr,0,7);g.fill()});g.shadowBlur=0}
+  }
+  g.globalAlpha=1;requestAnimationFrame(loop);
+}
+
+function zap(){if(!soundOn||!ac)return;try{const t=ac.currentTime,o=ac.createGain();o.gain.setValueAtTime(0,t);o.gain.linearRampToValueAtTime(.25,t+.08);o.gain.exponentialRampToValueAtTime(.001,t+2.2);o.connect(ac.destination);
+  [[60,1],[120,.5],[180,.25],[240,.12]].forEach(([f,a])=>{const x=ac.createOscillator(),y=ac.createGain();x.type="sawtooth";x.frequency.value=f;y.gain.value=a*.25;x.connect(y).connect(o);x.start(t);x.stop(t+2.3)});
+  const n=ac.createBufferSource(),b=ac.createBuffer(1,ac.sampleRate*.25,ac.sampleRate),d=b.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/d.length,3)*(Math.random()<.3?1:.2);
+  n.buffer=b;const ng=ac.createGain();ng.gain.value=.35;n.connect(ng).connect(ac.destination);n.start(t)}catch(e){}}
+
+$("#demo").onclick=()=>{const cells=[];const y=Math.round(GH*.2);for(let x=Math.round(GW*.3);x<GW*.7;x++)cells.push([x,y]);fire(cells,"on")};
+}
+</script>
+</body>
+</html>
