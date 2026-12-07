@@ -32,14 +32,14 @@ video,canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
 <body>
 <video id="v" playsinline muted autoplay></video>
 <canvas id="c"></canvas>
-<div id="hud"><div class="t">벽 속의 선</div><div class="s" id="st">천장 조명이 보이게 비추고, 누군가 스위치를 누를 때까지 기다려 보세요</div><span id="ai">AI 준비 중</span></div>
-<div id="bar"><button id="snd">소리</button><button id="aib" class="act">AI 보기</button><div id="lv"><i></i></div><button id="demo" hidden>시연</button></div>
+<div id="hud"><div class="t">벽 속의 선</div><div class="s" id="st">켜져 있는 전등을 화면에서 눌러 등록하세요</div><span id="ai">AI 준비 중</span></div>
+<div id="bar"><button id="snd">소리</button><button id="aib" class="act">AI 보기</button><div id="lv"><i></i></div><button id="clr" hidden>등록 지우기</button><button id="demo" hidden>시연</button></div>
 <div id="toast"></div>
 
 <div id="intro">
   <h1>벽 속의 선</h1>
   <p>소프트303 천장의 조명은 출입문 옆 스위치 6개와 <b>벽 속의 전선</b>으로 이어져 있어요.</p>
-  <p>휴대폰으로 천장을 비추세요. 누군가 스위치를 누르는 순간, 보이지 않던 <b>빨간 전류</b>가 벽을 타고 올라가 그 조명을 켭니다.</p>
+  <p>① 카메라로 천장을 비추고, <b>켜져 있는 전등을 화면에서 톡</b> 눌러 등록하세요.<br>② 그 다음부터는 스위치를 끄고 켤 때마다 <b>빨간 전류</b>가 벽을 타고 그 전등으로 흘러갑니다.</p>
   <button id="go">카메라 켜기</button>
   <div id="err"></div>
   <p style="margin-top:18px;font-size:12px">증강현실과아트 기말 전시 · 경영학과 박선우</p>
@@ -152,11 +152,13 @@ function sense(){
   const used=new Set(),nowMs=performance.now();
   const near=(b,x,y)=>Math.hypot(b.cx-x,b.cy-y)<Math.max(14,Math.sqrt(b.a)*1.5);
   /* 켜져 있는 조명(묶음) 계속 따라가기 / 다 사라지면 꺼진 것 */
-  for(const e of fx){if(e.dead||e.demo)continue;const d=hiD(T,e.bT),got=[];let insideAny=false;
+  for(const e of fx){if(e.dead||e.demo||e.lamp)continue;const d=hiD(T,e.bT),got=[];let insideAny=false;
     for(const c_ of e.bcs){const px=c_[0]+d[0],py=c_[1]+d[1];if(inside(px,py,4))insideAny=true;
       const m_=B.list.find(b=>!used.has(b.id)&&near(b,px,py));if(m_){used.add(m_.id);got.push(m_)}}
     if(got.length){e.miss=0;reanchor(e,got,B.lab)}
     else if(insideAny){if(++e.miss>=4){e.dead=nowMs;toast("스위치 OFF · 회로가 끊겼어요")}}}
+  senseLamps(h,B,used);
+  if(lamps.length){if(Date.now()>cool)setState(lampMsg());return}
   if(moving()){bHist=[cur];setState("폰이 움직이는 중 · 잠깐 멈추면 다시 감시해요");return}
   if(Date.now()>cool)setState(fx.some(e=>!e.dead)?"불이 켜져 있어요 · 끄면 선이 사라져요":"감시 중 · 스위치를 켜거나 꺼 보세요");
   if(bHist.length<7||Date.now()<cool)return;
@@ -169,6 +171,72 @@ function sense(){
     fresh.push(b)}
   if(fresh.length){const edge=[].concat(...fresh.map(b=>edgeOf(b,B.lab)));fire(edge,fresh);cool=Date.now()+1200;bHist=[cur]}
 }
+/* ── 전등 등록: 켜진 전등을 화면에서 누르면 그 전등만 지켜본다 ── */
+let lamps=[];
+const lampMsg=()=>{const on=lamps.filter(l=>l.on).length;return `등록된 전등 ${lamps.length}개 · 켜짐 ${on}개 · 스위치를 끄고 켜 보세요`};
+/* 누른 곳 근처에서 가장 밝은 점을 찾아 그 전등 모양 전체를 채워 찾기 */
+function floodAt(h,x0,y0){
+  const N=HW*HH;let peak=0,pi=-1;
+  for(let y=Math.max(0,y0-9);y<=Math.min(HH-1,y0+9);y++)for(let x=Math.max(0,x0-9);x<=Math.min(HW-1,x0+9);x++){const i=y*HW+x;if(h[i]>peak){peak=h[i];pi=i}}
+  if(peak<165)return null;
+  const th=Math.max(160,peak*.86),lab=new Int32Array(N).fill(-1),px=[],st=[pi];lab[pi]=0;
+  while(st.length){const j=st.pop();px.push(j);if(px.length>N*.15)return null;const x=j%HW;
+    for(const k of [x>0?j-1:-1,x<HW-1?j+1:-1,j-HW,j+HW])if(k>=0&&k<N&&lab[k]<0&&h[k]>=th){lab[k]=0;st.push(k)}}
+  if(px.length<4)return null;
+  let sx=0,sy=0;px.forEach(j=>{sx+=j%HW;sy+=(j/HW)|0});
+  return{id:0,px,a:px.length,cx:sx/px.length,cy:sy/px.length,lab};
+}
+/* 전등 주변 고리(배경) — 켜짐/꺼짐을 '주변보다 얼마나 밝은가'로 판단 (자동 노출에 덜 흔들림) */
+function ringOf(b){const set=new Set(b.px),ring=[];let x0=1e9,x1=-1,y0=1e9,y1=-1;
+  b.px.forEach(j=>{const x=j%HW,y=(j/HW)|0;x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)});
+  for(let y=y0-5;y<=y1+5;y++)for(let x=x0-5;x<=x1+5;x++){if(x<0||y<0||x>=HW||y>=HH)continue;const j=y*HW+x;if(set.has(j))continue;
+    let close=false;for(let a=-2;a<=2&&!close;a++)for(let c_=-2;c_<=2;c_++)if(set.has(j+a*HW+c_)){close=true;break}if(!close)ring.push(j)}
+  return ring}
+function lampStat(l,h){const d=hiD(T,l.T),dx=Math.round(d[0]),dy=Math.round(d[1]);
+  const avg=arr=>{let s=0,n=0;for(const j of arr){const x=j%HW+dx,y=((j/HW)|0)+dy;if(x<0||y<0||x>=HW||y>=HH)continue;s+=h[y*HW+x];n++}return n?[s/n,n/arr.length]:[0,0]};
+  const [m,fm]=avg(l.px),[r]=avg(l.ring);return{c:m-r,vis:fm}}
+function setLampShape(l,b){l.px=b.px;l.ring=ringOf(b);l.edge=edgeOf(b,b.lab);l.cx=b.cx;l.cy=b.cy;l.a=b.a;l.T=T.slice()}
+function lampFire(l,h){
+  const d=hiD(T,l.T),b=floodAt(h,Math.round(l.cx+d[0]),Math.round(l.cy+d[1]));
+  if(b&&b.a>l.a*.4&&b.a<l.a*2.5)setLampShape(l,b);
+  const d2=hiD(T,l.T),edge=l.edge.map(([x,y])=>[x+d2[0],y+d2[1]]);
+  l.e=fire(edge,[{cx:l.cx+d2[0],cy:l.cy+d2[1]}],l);l.on=true}
+function senseLamps(h,B,used){
+  const mv=moving();
+  for(const l of lamps){const s=lampStat(l,h);
+    if(s.vis<.35)continue;                                   /* 화면 밖이면 상태 유지 */
+    /* 켜짐 밝기(ref)와 꺼짐 밝기(offC)를 배워 가며 그 사이 기준으로 판단 */
+    const lo=l.offC!=null?l.offC:l.ref*.3,span=Math.max(12,l.ref-lo),offTh=lo+span*.45,onTh=lo+span*.7;
+    if(l.on){
+      if(!mv&&s.c>onTh)l.ref=l.ref*.9+s.c*.1;
+      if(s.c<offTh){if(!mv)l.offC=l.offC==null?s.c:l.offC*.7+s.c*.3;if(!mv&&++l.offN>=3){l.on=false;l.offN=0;if(l.e)l.e.dead=performance.now();l.e=null;toast("스위치 OFF · 회로가 끊겼어요");cool=Date.now()+800}}
+      else{l.offN=0;
+        /* 켜져 있는 동안 전등 모양에 다시 딱 붙이기 */
+        if(!mv&&l.e&&!l.e.dead){const d=hiD(T,l.T),b=floodAt(h,Math.round(l.cx+d[0]),Math.round(l.cy+d[1]));
+          if(b&&b.a>l.a*.5&&b.a<l.a*2&&Math.hypot(b.cx-l.cx-d[0],b.cy-l.cy-d[1])<10){setLampShape(l,b);reanchor(l.e,[b],b.lab)}}}
+    }else{
+      if(!mv&&s.c<offTh)l.offC=l.offC==null?s.c:l.offC*.9+s.c*.1;
+      if(s.c>onTh){if(++l.onN>=2){l.onN=0;lampFire(l,h);cool=Date.now()+800}}else l.onN=0}
+  }
+}
+function tapLamp(ev){
+  if(v.readyState<2)return;
+  const n=S2N(ev.clientX*dpr,ev.clientY*dpr),x=Math.round(n[0]*HW),y=Math.round(n[1]*HH),h=lum(hm,hx,HW,HH);
+  /* 이미 등록된 전등을 누르면 등록 해제 */
+  for(const l of lamps){const d=hiD(T,l.T);if(Math.hypot(l.cx+d[0]-x,l.cy+d[1]-y)<Math.max(8,Math.sqrt(l.a)*.8)){
+    lamps=lamps.filter(q=>q!==l);if(l.e)l.e.dead=performance.now();toast("전등 등록을 지웠어요");$("#clr").hidden=!lamps.length;setState(lamps.length?lampMsg():"켜져 있는 전등을 화면에서 눌러 등록하세요");return}}
+  const b=floodAt(h,x,y);
+  if(!b){toast("켜져 있는 전등을 눌러 주세요");return}
+  const l={on:false,onN:0,offN:0,e:null};setLampShape(l,b);l.ref=Math.max(25,lampStat(l,h).c);
+  fx.filter(e=>!e.dead&&!e.lamp).forEach(e=>e.dead=performance.now());   /* 자동 감지로 그린 선은 정리 */
+  lamps.push(l);$("#clr").hidden=false;lampFire(l,h);cool=Date.now()+800;
+  toast(`전등 ${lamps.length} 등록 · 이제 스위치를 끄고 켜 보세요`);setState(lampMsg());
+}
+c.addEventListener("pointerdown",tapLamp);
+$("#clr").onclick=()=>{lamps.forEach(l=>{if(l.e)l.e.dead=performance.now()});lamps=[];$("#clr").hidden=true;setState("켜져 있는 전등을 화면에서 눌러 등록하세요");toast("등록을 모두 지웠어요")};
+window.__lampDbg=()=>{const h=lum(hm,hx,HW,HH);return lamps.map(l=>{const s=lampStat(l,h);return{on:l.on,ref:+l.ref.toFixed(1),c:+s.c.toFixed(1),vis:+s.vis.toFixed(2),a:l.a,mv:moving()}})};
+window.__brightest=()=>{const h=lum(hm,hx,HW,HH),B=blobsOf(h);const L=B.list.map(b=>{const s=N2S((b.cx+.5)/HW,(b.cy+.5)/HH);return{a:b.a,x:s[0]/dpr,y:s[1]/dpr}}).filter(q=>q.x>20&&q.x<innerWidth-20&&q.y>90&&q.y<innerHeight-90).sort((p,q)=>q.a-p.a);return L[0]?[L[0].x,L[0].y]:null};
+
 /* ── AI: 벽·천장 인식 ── */
 let seg=null,aiBusy=false;
 function startAI(){
@@ -237,16 +305,16 @@ function build(e,edge){
   const key=new Map(edge.map((q,i)=>[q[0]+","+q[1],i]));e.links=[];
   edge.forEach(([x,y],i)=>{for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++){if(a<0||(a===0&&b<=0))continue;const j=key.get((x+a)+","+(y+b));if(j!==undefined)e.links.push([i,j])}});
 }
-function fire(edge,blob){
+function fire(edge,blob,lamp){
   const px=edge.map(([x,y])=>N2S((x+.5)/HW,(y+.5)/HH)),W=c.width;if(!px.length)return;
   let cx=0;px.forEach(p=>cx+=p[0]);cx/=px.length;
   const left=cx<W/2,ei=px.reduce((b,p,i)=>(left?p[0]<px[b][0]:p[0]>px[b][0])?i:b,0),entry=px[ei];
   const r=(segFresh()&&routeAI(entry))||routeBasic(entry);
-  const e={p:r.pts,T0:T.slice(),bT:T.slice(),bcs:blob?blob.map(b=>[b.cx,b.cy]):[],miss:0,t0:performance.now(),dead:0,demo:!blob};
+  const e={p:r.pts,T0:T.slice(),bT:T.slice(),bcs:blob?blob.map(b=>[b.cx,b.cy]):[],miss:0,t0:performance.now(),dead:0,demo:!blob&&!lamp,lamp};
   build(e,edge);let L=0;e.segL=[0];for(let i=1;i<e.p.length;i++){L+=Math.hypot(e.p[i][0]-e.p[i-1][0],e.p[i][1]-e.p[i-1][1]);e.segL.push(L)}e.L=L;
   fx.push(e);if(fx.length>6)fx[0].dead=fx[0].dead||performance.now();
   zap();toast(r.corner?"⚡ 스위치 ON · 벽을 타고 천장 모서리를 따라":"⚡ 스위치 ON · 벽 속 전류가 이 조명으로");
-  setState("켜진 조명까지 벽 속 배선이 이어졌어요");
+  setState("켜진 조명까지 벽 속 배선이 이어졌어요");return e;
 }
 /* 조명을 다시 찾으면 그 자리에 딱 붙이기 (흔들려도 조명 위에 고정) */
 function reanchor(e,bs,lab){
@@ -263,6 +331,8 @@ function loop(now){
   if(showAI&&segFresh()){const sh=shiftBy([T[0]-seg.T[0],T[1]-seg.T[1]]);g.save();g.translate(sh[0],sh[1]);
     g.setLineDash([6*dpr,8*dpr]);g.strokeStyle="rgba(255,255,255,.55)";g.lineWidth=1.5*dpr;g.beginPath();let on_=false;
     seg.edge.forEach((y,x)=>{if(y===null){on_=false;return}const s=N2S((x+.5)/AW,y/AH);on_?g.lineTo(...s):g.moveTo(...s);on_=true});g.stroke();g.restore()}
+  for(const l of lamps){if(l.on)continue;const d=shiftBy([T[0]-l.T[0],T[1]-l.T[1]]);g.fillStyle="rgba(255,255,255,.55)";
+    l.edge.forEach(([x,y],k)=>{if(k%3)return;const s=N2S((x+.5)/HW,(y+.5)/HH);g.fillRect(s[0]+d[0]-dpr,s[1]+d[1]-dpr,2*dpr,2*dpr)})}
   fx=fx.filter(e=>!(e.dead&&now-e.dead>900));
   for(const e of fx){
     const age=(now-e.t0)/1000,grow=Math.min(1,age/CLIMB),fill=Math.min(1,Math.max(0,(age-CLIMB)/FILL));
