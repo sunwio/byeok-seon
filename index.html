@@ -62,7 +62,7 @@ window.loadAI=async()=>{
 <script>
 {
 const $=s=>document.querySelector(s),v=$("#v"),c=$("#c"),g=c.getContext("2d");
-const GW=48,HW=160,TW=128,AW=64;let GH=36,HH=120,TH=96,AH=48;
+const GW=48,HW=200,TW=128,AW=64;let GH=36,HH=120,TH=96,AH=48;
 const mk=()=>{const k=document.createElement("canvas");return[k,k.getContext("2d",{willReadFrequently:true})]};
 const [sm,sx]=mk(),[hm,hx]=mk(),[tc,tx]=mk(),[am,ax]=mk();
 let soundOn=true,ac=null,hist=[],cool=0,fx=[],dpr=Math.min(2,devicePixelRatio||1),showAI=true;
@@ -128,33 +128,47 @@ function lum(cv,cx_,w,h){cx_.drawImage(v,0,0,w,h);const d=cx_.getImageData(0,0,w
 const mean=a=>{let s=0;for(const x of a)s+=x;return s/a.length};
 let stateTxt="";
 function setState(t){if(t!==stateTxt){stateTxt=t;$("#st").textContent=t}}
-function sense(){
-  if(v.readyState<2)return;const h=lum(hm,hx,HW,HH);hist.push(h);if(hist.length>7)hist.shift();
-  let sat=0;for(const x of h)if(x>=235)sat++;$("#lv i").style.width=Math.min(100,mean(h)/2.55)+"%";
-  if(moving()){hist=[];setState("폰이 움직이는 중 · 잠깐 멈추면 다시 감시해요");return}
-  if(Date.now()>cool)setState(fx.some(e=>!e.dead)?"불이 켜져 있어요 · 끄면 선이 사라져요":"감시 중 · 스위치를 켜거나 꺼 보세요");
-  if(hist.length<7||Date.now()<cool)return;
-  const o=hist[0],on=[],offI=[];
-  /* 조명은 화면에서 가장 밝은 부분: 상위 2%만 후보로 */
-  const pct=a=>{const q=Float32Array.from(a).sort();return q[Math.floor(q.length*.98)]};
-  const tNow=Math.max(200,pct(h)-6),tOld=Math.max(200,pct(o)-6);
-  let br=0,dk=0;
-  for(let i=0;i<h.length;i++){const d=h[i]-o[i];if(d>=40)br++;else if(d<=-40)dk++;if(h[i]>=tNow&&d>=60)on.push(i);else if(o[i]>=tOld&&d<=-60)offI.push(i)}
-  const need=Math.max(6,h.length*.0015),big=h.length*.06;
-  /* 폰이 움직이면 밝아진 곳과 어두워진 곳이 동시에 생김 → 무시 */
-  if(br>0&&dk>0&&Math.min(br,dk)>Math.max(br,dk)*.25){return}
-  if(on.length>=need&&on.length<big&&on.length>offI.length*3&&dk<br*.25){const strip=litStrip(on);cool=Date.now()+1800;hist=[];if(strip.length>=4)fire(strip,new Set(on))}
-  else if(offI.length>=need&&offI.length<big&&offI.length>on.length*3&&br<dk*.25){cool=Date.now()+1500;hist=[];off(new Set(offI))}
+/* 조명 = 화면에서 하얗게 꽉 찬(포화된) 덩어리. 덩어리 단위로 찾아서 추적 */
+let bHist=[];
+function blobsOf(h){
+  const N=HW*HH,m=new Uint8Array(N),lab=new Int32Array(N).fill(-1),list=[],st=[],minA=Math.max(8,N*.0004);
+  const q=Float32Array.from(h).sort(),th=Math.max(215,q[Math.floor(N*.995)]-4);
+  for(let i=0;i<N;i++)if(h[i]>=th)m[i]=1;
+  for(let i=0;i<N;i++){if(!m[i]||lab[i]>=0)continue;const id=list.length,px=[];st.push(i);lab[i]=id;
+    while(st.length){const j=st.pop();px.push(j);const x=j%HW;
+      for(const k of [x>0?j-1:-1,x<HW-1?j+1:-1,j-HW,j+HW])if(k>=0&&k<N&&m[k]&&lab[k]<0){lab[k]=id;st.push(k)}}
+    let sx=0,sy=0;px.forEach(j=>{sx+=j%HW;sy+=(j/HW)|0});list.push({id,px,a:px.length,cx:sx/px.length,cy:sy/px.length,big:px.length>=minA})}
+  return{list:list.filter(b=>b.big&&b.a<N*.15),lab};
 }
-/* 새로 켜진 LED 띠: 외톨이 픽셀은 버리고 띠 모양만 남김 */
-function litStrip(idx){
-  const m=new Uint8Array(HW*HH);idx.forEach(i=>m[i]=1);const out=[];
-  for(const i of idx){const x=i%HW,y=(i/HW)|0;let nb=0;
-    for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const xx=x+dx,yy=y+dy;if(xx>=0&&yy>=0&&xx<HW&&yy<HH&&m[yy*HW+xx])nb++}
-    if(nb>=2)out.push([x,y])}
-  return out.length>1800?out.filter((_,k)=>k%Math.ceil(out.length/1800)===0):out;
-}
+function edgeOf(b,lab){const N=HW*HH,out=[];for(const j of b.px){const x=j%HW;let e=false;
+  for(const k of [x>0?j-1:-1,x<HW-1?j+1:-1,j-HW,j+HW])if(k<0||k>=N||lab[k]!==b.id)e=true;if(e)out.push([x,(j/HW)|0])}
+  return out.length>1500?out.filter((_,k)=>k%Math.ceil(out.length/1500)===0):out}
+const hiD=(Ta,Tb)=>[(Ta[0]-Tb[0])*HW/TW,(Ta[1]-Tb[1])*HH/TH];
+const inside=(x,y,mg)=>x>=mg&&y>=mg&&x<HW-mg&&y<HH-mg;
 
+function sense(){
+  if(v.readyState<2)return;const h=lum(hm,hx,HW,HH),B=blobsOf(h),cur={B,T:T.slice(),h};
+  bHist.push(cur);if(bHist.length>7)bHist.shift();$("#lv i").style.width=Math.min(100,mean(h)/2.55)+"%";
+  const used=new Set(),nowMs=performance.now();
+  const near=(b,x,y)=>Math.hypot(b.cx-x,b.cy-y)<Math.max(14,Math.sqrt(b.a)*1.5);
+  /* 켜져 있는 조명(묶음) 계속 따라가기 / 다 사라지면 꺼진 것 */
+  for(const e of fx){if(e.dead||e.demo)continue;const d=hiD(T,e.bT),got=[];let insideAny=false;
+    for(const c_ of e.bcs){const px=c_[0]+d[0],py=c_[1]+d[1];if(inside(px,py,4))insideAny=true;
+      const m_=B.list.find(b=>!used.has(b.id)&&near(b,px,py));if(m_){used.add(m_.id);got.push(m_)}}
+    if(got.length){e.miss=0;reanchor(e,got,B.lab)}
+    else if(insideAny){if(++e.miss>=4){e.dead=nowMs;toast("스위치 OFF · 회로가 끊겼어요")}}}
+  if(moving()){bHist=[cur];setState("폰이 움직이는 중 · 잠깐 멈추면 다시 감시해요");return}
+  if(Date.now()>cool)setState(fx.some(e=>!e.dead)?"불이 켜져 있어요 · 끄면 선이 사라져요":"감시 중 · 스위치를 켜거나 꺼 보세요");
+  if(bHist.length<7||Date.now()<cool)return;
+  const old=bHist[0],prev=bHist[bHist.length-2],d=hiD(T,old.T),dp=hiD(T,prev.T),fresh=[];
+  for(const b of B.list){if(used.has(b.id))continue;
+    const ox=b.cx-d[0],oy=b.cy-d[1];if(!inside(ox,oy,3))continue;
+    const oi=Math.round(oy)*HW+Math.round(ox);if(old.h[oi]>=190)continue;                 /* 0.6초 전엔 어두웠어야 */
+    if(old.B.list.some(q=>near(q,ox,oy)))continue;
+    if(!prev.B.list.some(q=>near(q,b.cx-dp[0],b.cy-dp[1])))continue;                     /* 두 번 연속 보여야 */
+    fresh.push(b)}
+  if(fresh.length){const edge=[].concat(...fresh.map(b=>edgeOf(b,B.lab)));fire(edge,fresh);cool=Date.now()+1200;bHist=[cur]}
+}
 /* ── AI: 벽·천장 인식 ── */
 let seg=null,aiBusy=false;
 function startAI(){
@@ -215,25 +229,30 @@ function routeBasic(entry){
 }
 
 /* ── 효과 ── */
-function fire(strip,grid){
-  const px=strip.map(([x,y])=>N2S((x+.5)/HW,(y+.5)/HH)),W=c.width;
+function build(e,edge){
+  e.px=edge.map(([x,y])=>N2S((x+.5)/HW,(y+.5)/HH));const end=e.p[e.p.length-1];
+  let ni=0,nd=1e18;e.px.forEach((q,i)=>{const dd=(q[0]-end[0])**2+(q[1]-end[1])**2;if(dd<nd){nd=dd;ni=i}});
+  if(e.px.length)e.p[e.p.length-1]=e.px[ni];const en=e.p[e.p.length-1];
+  e.dist=e.px.map(q=>Math.hypot(q[0]-en[0],q[1]-en[1]));e.maxd=Math.max(1,...e.dist);
+  const key=new Map(edge.map((q,i)=>[q[0]+","+q[1],i]));e.links=[];
+  edge.forEach(([x,y],i)=>{for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++){if(a<0||(a===0&&b<=0))continue;const j=key.get((x+a)+","+(y+b));if(j!==undefined)e.links.push([i,j])}});
+}
+function fire(edge,blob){
+  const px=edge.map(([x,y])=>N2S((x+.5)/HW,(y+.5)/HH)),W=c.width;if(!px.length)return;
   let cx=0;px.forEach(p=>cx+=p[0]);cx/=px.length;
   const left=cx<W/2,ei=px.reduce((b,p,i)=>(left?p[0]<px[b][0]:p[0]>px[b][0])?i:b,0),entry=px[ei];
-  const r=(segFresh()&&routeAI(entry))||routeBasic(entry),p=r.pts;
-  let L=0;const segL=[0];for(let i=1;i<p.length;i++){L+=Math.hypot(p[i][0]-p[i-1][0],p[i][1]-p[i-1][1]);segL.push(L)}
-  const dist=px.map(q=>Math.hypot(q[0]-entry[0],q[1]-entry[1])),maxd=Math.max(1,...dist);
-  const key=new Map(strip.map((q,i)=>[q[0]+","+q[1],i])),links=[];
-  strip.forEach(([x,y],i)=>[[1,0],[0,1],[1,1],[1,-1]].forEach(([a,b])=>{const j=key.get((x+a)+","+(y+b));if(j!==undefined)links.push([i,j])}));
-  fx.push({p,segL,L,px,dist,maxd,links,grid,T0:T.slice(),t0:performance.now(),dead:0,ai:r.corner});
-  if(fx.length>6)fx[0].dead=fx[0].dead||performance.now();
+  const r=(segFresh()&&routeAI(entry))||routeBasic(entry);
+  const e={p:r.pts,T0:T.slice(),bT:T.slice(),bcs:blob?blob.map(b=>[b.cx,b.cy]):[],miss:0,t0:performance.now(),dead:0,demo:!blob};
+  build(e,edge);let L=0;e.segL=[0];for(let i=1;i<e.p.length;i++){L+=Math.hypot(e.p[i][0]-e.p[i-1][0],e.p[i][1]-e.p[i-1][1]);e.segL.push(L)}e.L=L;
+  fx.push(e);if(fx.length>6)fx[0].dead=fx[0].dead||performance.now();
   zap();toast(r.corner?"⚡ 스위치 ON · 벽을 타고 천장 모서리를 따라":"⚡ 스위치 ON · 벽 속 전류가 이 조명으로");
   setState("켜진 조명까지 벽 속 배선이 이어졌어요");
 }
-function off(dark){
-  let hit=fx.filter(e=>!e.dead&&[...e.grid].filter(i=>dark.has(i)).length>=Math.max(2,e.grid.size*.25));
-  if(!hit.length){const live=fx.filter(e=>!e.dead);if(live.length)hit=[live[live.length-1]]}
-  hit.forEach(e=>e.dead=performance.now());
-  if(hit.length)toast("스위치 OFF · 회로가 끊겼어요")
+/* 조명을 다시 찾으면 그 자리에 딱 붙이기 (흔들려도 조명 위에 고정) */
+function reanchor(e,bs,lab){
+  const sh=shiftBy([T[0]-e.T0[0],T[1]-e.T0[1]]);e.p=e.p.map(q=>[q[0]+sh[0],q[1]+sh[1]]);e.T0=T.slice();
+  e.bcs=bs.map(b=>[b.cx,b.cy]);e.bT=T.slice();const keep=e.L;build(e,[].concat(...bs.map(b=>edgeOf(b,lab))));
+  let L=0;e.segL=[0];for(let i=1;i<e.p.length;i++){L+=Math.hypot(e.p[i][0]-e.p[i-1][0],e.p[i][1]-e.p[i-1][1]);e.segL.push(L)}e.L=L||keep;
 }
 let tt;function toast(s){const e=$("#toast");e.textContent=s;e.classList.add("show");clearTimeout(tt);tt=setTimeout(()=>e.classList.remove("show"),2200)}
 
@@ -277,7 +296,7 @@ if(params.has("demo"))$("#demo").hidden=false;
 $("#demo").onclick=()=>{const live=fx.filter(e=>!e.dead);if(live.length>=2){live.forEach(e=>e.dead=performance.now());return}
   const st=[],x0=Math.round(HW*(.25+Math.random()*.2)),y0=Math.round(HH*(.12+Math.random()*.12)),w=Math.round(HW*.3),h=Math.round(HH*.1);
   for(let x=x0;x<=x0+w;x++){st.push([x,y0]);st.push([x,y0+h])}for(let y=y0;y<=y0+h;y++){st.push([x0,y]);st.push([x0+w,y])}
-  fire(st,new Set())};
+  fire(st,null)};
 }
 </script>
 </body>
