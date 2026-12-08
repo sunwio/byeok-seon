@@ -51,11 +51,15 @@ window.AI={ready:false};
 const CDN="https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.2";
 const MODEL="Xenova/segformer-b0-finetuned-ade-512-512";
 /* 무거운 AI는 별도 스레드(Worker)에서 → 인식하는 동안에도 화면 추적이 멈추지 않음 */
-const WORKER=`import {pipeline,env,RawImage} from "${CDN}";env.allowLocalModels=false;let seg=null;
+/* 벽에 붙은 것(창문·문·칠판·포스터·블라인드…)도 '벽'으로, 조명은 '천장'으로 묶어서 끊김 없는 벽면을 얻음 */
+const WALLISH=["wall","windowpane","door","screen door","curtain","painting","mirror","blind","poster","bulletin board","screen","crt screen","column","signboard","sconce","clock","radiator","television receiver","board","whiteboard","blackboard"];
+const CEILISH=["ceiling","light","chandelier"],KEEP=[...WALLISH,...CEILISH,"floor","rug"];
+window.AIGROUPS={WALLISH,CEILISH,FLOOR:["floor","rug"]};
+const WORKER=`const KEEP=${JSON.stringify(KEEP)};import {pipeline,env,RawImage} from "${CDN}";env.allowLocalModels=false;let seg=null;
 self.onmessage=async e=>{try{if(!seg)seg=await pipeline("image-segmentation","${MODEL}");
  if(e.data.init){postMessage({id:e.data.id,ready:true});return}
  const {w,h,buf}=e.data,img=new RawImage(new Uint8ClampedArray(buf),w,h,4),out=await seg(img.rgb()),m={};
- for(const o of out)if(o.label==="wall"||o.label==="ceiling"||o.label==="floor")m[o.label]={data:o.mask.data,width:o.mask.width,height:o.mask.height};
+ for(const o of out)if(KEEP.includes(o.label))m[o.label]={data:o.mask.data,width:o.mask.width,height:o.mask.height};
  postMessage({id:e.data.id,m})}catch(err){postMessage({id:e.data.id,err:String(err&&err.message||err)})}};`;
 async function mainThread(){
   const T=await import(CDN);T.env.allowLocalModels=false;
@@ -357,18 +361,21 @@ function startAI(){
   if(params.has("mockai")){window.AI={ready:true,run:async()=>mockSeg()}}
   else if(window.loadAI)window.loadAI();
   const t=setInterval(()=>{
-    if(window.AI.ready){$("#ai").textContent="AI 벽·천장 인식 켜짐";$("#ai").classList.add("ok");clearInterval(t);aiTick();setInterval(aiTick,window.AI.worker?3000:6000)}
+    if(window.AI.ready){$("#ai").textContent="AI 벽·천장 인식 켜짐";$("#ai").classList.add("ok");clearInterval(t);aiTick();setInterval(aiTick,window.AI.worker?2000:6000)}
     else if(window.AI.err){$("#ai").textContent="AI 없이 동작 중";clearInterval(t)}
     else $("#ai").textContent="AI 불러오는 중…";
   },500);
 }
 async function aiTick(){
-  if(aiBusy||v.readyState<2||moving())return;aiBusy=true;
+  if(aiBusy||v.readyState<2)return;if(!window.AI.worker&&moving())return;aiBusy=true;
   try{const T0=T.slice();ax.drawImage(v,0,0,am.width,am.height);const masks=await window.AI.run(am);
-    const lab=new Uint8Array(AW*AH);
-    const put=(name,val)=>{const mm=masks[name];if(!mm)return;for(let y=0;y<AH;y++)for(let x=0;x<AW;x++){const sx_=Math.floor((x+.5)/AW*mm.width),sy_=Math.floor((y+.5)/AH*mm.height);if(mm.data[sy_*mm.width+sx_]>127)lab[y*AW+x]=val}};
-    put("wall",1);put("ceiling",2);put("floor",3);
-    seg={lab,T:T0,at:Date.now(),edge:boundary(lab)};
+    const lab=new Uint8Array(AW*AH),G=window.AIGROUPS;
+    const put=(names,val)=>{for(const name of names){const mm=masks[name];if(!mm)continue;
+      for(let y=0;y<AH;y++)for(let x=0;x<AW;x++){const sx_=Math.floor((x+.5)/AW*mm.width),sy_=Math.floor((y+.5)/AH*mm.height);if(mm.data[sy_*mm.width+sx_]>127)lab[y*AW+x]=val}}};
+    put(G.WALLISH,1);put(G.CEILISH,2);put(G.FLOOR,3);
+    const edge=boundary(lab),lines=fitCorner(edge);
+    const fresh=!seg||Date.now()-seg.at>8000;
+    seg={lab,T:T0,at:Date.now(),edge:lines?lines.edge:edge,segs:lines?lines.segs:null,scan:fresh?performance.now():(seg.scan||0),mesh:null};
   }catch(e){}
   aiBusy=false;
 }
@@ -379,6 +386,29 @@ function boundary(lab){
   const s=b.slice();for(let x=0;x<AW;x++){if(b[x]===null)continue;const w=[];for(let k=-2;k<=2;k++){const q=b[x+k];if(q!=null)w.push(q)}w.sort((a,c_)=>a-c_);s[x]=w[w.length>>1]}
   return s;
 }
+/* 실제 방 모서리는 직선 → 모서리 점들을 직선 1~2개로 맞춰서 깔끔하게 (두 벽이 만나는 구석이면 꺾인 선 2개) */
+function fitCorner(edge){
+  const P=[];edge.forEach((y,x)=>{if(y!==null)P.push([x+.5,y])});if(P.length<AW*.15)return null;
+  const fit=pts=>{let n=pts.length,sx=0,sy=0,sxx=0,sxy=0;for(const[x,y]of pts){sx+=x;sy+=y;sxx+=x*x;sxy+=x*y}const d=n*sxx-sx*sx;if(Math.abs(d)<1e-6)return null;
+    const a=(n*sxy-sx*sy)/d,b=(sy-a*sx)/n;let err=0;for(const[x,y]of pts)err+=Math.abs(y-(a*x+b));return{a,b,err:err/n,x0:pts[0][0],x1:pts[pts.length-1][0]}};
+  const robust=pts=>{let f=fit(pts);for(let k=0;k<2&&f;k++){const keep=pts.filter(([x,y])=>Math.abs(y-(f.a*x+f.b))<Math.max(1.5,f.err*2));if(keep.length<6)break;f=fit(keep);if(f){f.x0=pts[0][0];f.x1=pts[pts.length-1][0]}}return f};
+  let best={segs:[robust(P)]};if(!best.segs[0])return null;let bestE=best.segs[0].err;
+  for(let i=6;i<P.length-6;i+=2){const A=robust(P.slice(0,i)),B=robust(P.slice(i));if(!A||!B)continue;const e=(A.err*i+B.err*(P.length-i))/P.length+.25;if(e<bestE*.7){bestE=e;best={segs:[A,B]}}}
+  if(bestE>3)return null;                               /* 직선으로 안 맞으면 원래 점선 그대로 */
+  const out=new Array(AW).fill(null);
+  for(const f of best.segs)for(let x=Math.floor(f.x0);x<=Math.ceil(f.x1)&&x<AW;x++)if(x>=0&&edge[x]!==null||(x>f.x0&&x<f.x1))out[x]=Math.max(0,Math.min(AH-1,f.a*(x+.5)+f.b));
+  return{edge:out,segs:best.segs};
+}
+/* 벽면 격자: 세로줄은 수직, 가로줄은 AI가 찾은 모서리 기울기를 따라 (원근감 있게 벽에 붙어 보이도록) */
+function wallMesh(lab,segs){const out=[],st=4,isW=(x,y)=>{const xi=Math.floor(x),yi=Math.floor(y);return xi>=0&&yi>=0&&xi<AW&&yi<AH&&lab[yi*AW+xi]===1};
+  for(let x=2;x<AW;x+=st){let y0=-1;for(let y=0;y<=AH;y++){const w=y<AH&&lab[y*AW+x]===1;if(w&&y0<0)y0=y;if(!w&&y0>=0){if(y-y0>=3)out.push([N2S((x+.5)/AW,y0/AH),N2S((x+.5)/AW,y/AH)]);y0=-1}}}
+  const S_=segs&&segs.length?segs:[{a:0,b:0,x0:0,x1:AW}];
+  for(const f of S_){const xa=Math.max(0,f.x0-(S_.length>1?0:AW)),xb=Math.min(AW,f.x1+(S_.length>1?0:AW));
+    for(let k=1;k<AH*2;k++){const off=k*st*.9;let run=null,any=false;
+      for(let x=xa;x<=xb;x+=.5){const y=f.a*x+f.b+off,w=x<xb&&isW(x,y);if(y>=0&&y<AH)any=true;
+        if(w&&!run)run=[x,y];if(!w&&run){if(x-run[0]>=3)out.push([N2S(run[0]/AW,run[1]/AH),N2S(x/AW,(f.a*x+f.b+off)/AH)]);run=null}}
+      if(!any&&f.a*xa+f.b+off>AH&&f.a*xb+f.b+off>AH)break}}
+  return out}
 const segFresh=()=>seg&&Date.now()-seg.at<20000;
 /* 시험용 가짜 AI 결과 (주소 끝에 ?mockai) */
 function mockSeg(){const W_=256,H_=am.height,mk_=f=>{const d=new Uint8Array(W_*H_);for(let y=0;y<H_;y++)for(let x=0;x<W_;x++)d[y*W_+x]=f(x/W_,y/H_)?255:0;return{data:d,width:W_,height:H_}};
@@ -392,11 +422,14 @@ function routeAI(entryS){
   const cols=[];for(let x=0;x<AW;x++)if(b[x]!==null&&vis(x))cols.push(x);
   if(cols.length<AW*.12)return null;
   const left=ex<AW/2,side=cols.filter(x=>left?x<ex:x>ex);
-  const pool=side.length?side:cols,want=left?Math.max(4,ex*.35):Math.min(AW-5,AW-(AW-ex)*.35);
-  let xs=pool.reduce((a,x)=>Math.abs(x-want)<Math.abs(a-want)?x:a,pool[0]);
-  let yb=b[xs];while(yb+1<AH&&lab[(yb+1)*AW+xs]===1)yb++;
+  const pool=side.length?side:cols,want=left?Math.max(4,ex-AW*.25):Math.min(AW-5,ex+AW*.25);
+  /* 벽면이 아래로 길게 이어진 기둥을 고름 (창문·문 위로 끊기지 않게) */
+  const runOf=x=>{let y=Math.round(b[x]);while(y+1<AH&&lab[(y+1)*AW+x]===1)y++;return y-Math.round(b[x])};
+  let xs=pool[0],sc=-1e9;for(const x of pool){const v_=runOf(x)*1.0-Math.abs(x-want)*.6;if(v_>sc){sc=v_;xs=x}}
+  let yb=Math.round(b[xs]);while(yb+1<AH&&lab[(yb+1)*AW+xs]===1)yb++;
   const pts=[[xs+.5,Math.min(AH+6,yb+1+(yb>=AH-2?6:0))]];
   for(let y=yb;y>b[xs];y-=2)pts.push([xs+.5,y]);
+  pts.inWall=pts.length;
   const dir=ex>xs?1:-1;let bestX=xs,bestD=1e9;
   for(let x=xs;dir>0?x<=Math.min(AW-1,ex):x>=Math.max(0,ex);x+=dir){if(b[x]===null)continue;pts.push([x+.5,b[x]-.3]);const d=Math.hypot(x-ex,b[x]-ey);if(d<bestD){bestD=d;bestX=x}}
   while(pts.length>2&&Math.abs(pts[pts.length-1][0]-.5-bestX)>.1&&dir*(pts[pts.length-1][0]-.5-bestX)>0)pts.pop();
@@ -445,8 +478,15 @@ function loop(now){
   g.clearRect(0,0,c.width,c.height);g.lineCap="round";g.lineJoin="round";
   /* AI가 찾은 벽-천장 모서리 */
   if(showAI&&segFresh()){const sh=shiftBy([T[0]-seg.T[0],T[1]-seg.T[1]]);g.save();g.translate(sh[0],sh[1]);
-    g.setLineDash([6*dpr,8*dpr]);g.strokeStyle="rgba(255,255,255,.55)";g.lineWidth=1.5*dpr;g.beginPath();let on_=false;
-    seg.edge.forEach((y,x)=>{if(y===null){on_=false;return}const s=N2S((x+.5)/AW,y/AH);on_?g.lineTo(...s):g.moveTo(...s);on_=true});g.stroke();g.restore()}
+    /* AI가 알아본 벽면: 벽 위에만 얇은 격자 (AR로 '이게 벽'임을 보여줌) */
+    if(!seg.mesh)seg.mesh=wallMesh(seg.lab,seg.segs);
+    const sc=(now-seg.scan)/1100;
+    g.lineWidth=1*dpr;g.setLineDash([]);g.strokeStyle="rgba(255,255,255,.13)";g.beginPath();for(const[a,b_]of seg.mesh){g.moveTo(...a);g.lineTo(...b_)}g.stroke();
+    if(sc>=0&&sc<1){const H_=c.height,yb=H_*(1-sc*1.2);g.save();g.beginPath();g.rect(-1e4,yb-H_*.12,2e4,H_*.12);g.clip();
+      g.strokeStyle="rgba(255,90,110,.55)";g.lineWidth=1.4*dpr;g.beginPath();for(const[a,b_]of seg.mesh){g.moveTo(...a);g.lineTo(...b_)}g.stroke();g.restore()}
+    /* 벽과 천장이 만나는 모서리 */
+    g.setLineDash([6*dpr,8*dpr]);g.strokeStyle="rgba(255,255,255,.7)";g.lineWidth=1.6*dpr;g.beginPath();let on_=false;
+    seg.edge.forEach((y,x)=>{if(y===null){on_=false;return}const s=N2S((x+.5)/AW,y/AH);on_?g.lineTo(...s):g.moveTo(...s);on_=true});g.stroke();g.setLineDash([]);g.restore()}
   for(const l of lamps){if(l.on||l.lost)continue;const d=shiftBy([T[0]-l.T[0],T[1]-l.T[1]]);g.fillStyle="rgba(255,255,255,.55)";
     l.edge.forEach(([x,y],k)=>{if(k%3)return;const s=N2S((x+.5)/HW,(y+.5)/HH);g.fillRect(s[0]+d[0]-dpr,s[1]+d[1]-dpr,2*dpr,2*dpr)})}
   fx=fx.filter(e=>!(e.dead&&now-e.dead>900));
@@ -457,6 +497,8 @@ function loop(now){
     const len=e.L*(grow<1?(1-Math.pow(1-grow,2)):1);
     g.beginPath();let head=e.p[0];g.moveTo(...e.p[0]);
     for(let i=1;i<e.p.length;i++){if(e.segL[i]<=len){g.lineTo(...e.p[i]);head=e.p[i]}else{const t=(len-e.segL[i-1])/(e.segL[i]-e.segL[i-1]);head=[e.p[i-1][0]+(e.p[i][0]-e.p[i-1][0])*t,e.p[i-1][1]+(e.p[i][1]-e.p[i-1][1])*t];g.lineTo(...head);break}}
+    /* 벽을 파낸 듯한 홈: 선이 벽 '속'에 있는 느낌 */
+    g.strokeStyle="rgba(0,0,0,.42)";g.lineWidth=12*dpr;g.stroke();g.strokeStyle="rgba(255,255,255,.18)";g.lineWidth=13.5*dpr;g.globalCompositeOperation="destination-over";g.stroke();g.globalCompositeOperation="source-over";
     g.shadowColor="#ff1f3d";g.shadowBlur=22*dpr;g.strokeStyle="#ff1f3d";g.lineWidth=5*dpr;g.stroke();
     g.shadowBlur=0;g.strokeStyle="#ffd0d6";g.lineWidth=1.6*dpr;g.stroke();
     if(grow<1){g.fillStyle="#fff";g.shadowColor="#ff1f3d";g.shadowBlur=30*dpr;g.beginPath();g.arc(head[0],head[1],7*dpr,0,7);g.fill();g.shadowBlur=0}
