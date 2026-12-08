@@ -216,6 +216,8 @@ function track(){
   T=[base[0]+toff[0],base[1]+toff[1]];
   mvHist.push(T.slice());if(mvHist.length>12)mvHist.shift();lastT=T.slice();
 }
+/* 손떨림 정도가 아니라 '휙' 돌리는 중인지 */
+const fastMoving=()=>{const n=mvHist.length;if(n<4)return false;const d=k=>{const a=mvHist[Math.max(0,n-k)],b=mvHist[n-1];return Math.hypot(b[0]-a[0],b[1]-a[1])};return d(4)>5||d(12)>12};
 const moving=()=>{const n=mvHist.length;if(n<4)return false;const d=k=>{const a=mvHist[Math.max(0,n-k)],b=mvHist[n-1];return Math.hypot(b[0]-a[0],b[1]-a[1])};return d(4)>1.5||d(12)>3};
 
 /* ── 불 켜짐 감지 ── */
@@ -342,18 +344,21 @@ function lampFire(l,h,quiet){
   if(!l.capped&&b&&b.a>l.a0*.5&&b.a<l.a0*1.8)setLampShape(l,b);
   const d2=hiD(T,l.T),edge=l.edge.map(([x,y])=>[x+d2[0],y+d2[1]]);
   const extra=quiet||!l.everOn?[]:zoneEdges(l,h);l.everOn=true;
-  quietFire=!!quiet;l.e=fire(edge,[{cx:l.cx+d2[0],cy:l.cy+d2[1]}],l,extra);quietFire=false;l.on=true;l.lockAt=l.brightAt=performance.now()}
+  quietFire=!!quiet;l.e=fire(edge,[{cx:l.cx+d2[0],cy:l.cy+d2[1]}],l,extra);quietFire=false;l.on=true;l.lockAt=l.brightAt=l.firedAt=performance.now()}
 function senseLamps(h,B,used){
-  const mv=moving(),now=performance.now();
+  const mv=moving(),fmv=fastMoving(),now=performance.now();
   for(const l of lamps){
     if(l.kind==="mon")continue;
     if(l.lost){
-      if(mv||now-(l.searchAt||0)<350)continue;l.searchAt=now;
+      /* 1) 있어야 할 자리가 계속 어두우면 '꺼짐' (흔들리는 중이어도 판단) */
+      if(now-l.lostAt>400){const s=lampStat(l,h),lo=l.offC!=null?l.offC:l.ref*.3,offTh=lo+Math.max(12,l.ref-lo)*.45;
+        if(s.vis>.5&&s.c<offTh){if(++l.lostDark>=(fmv?4:2)){l.lost=false;l.lostDark=0;if(l.on){l.on=false;if(l.e){l.e.dead=now;l.e=null}l.offC=l.offC==null?s.c:l.offC*.7+s.c*.3;toast("스위치 OFF · 회로가 끊겼어요")}continue}}else l.lostDark=0}
+      if(l.e&&now-l.lostAt>1200){l.e.dead=now;l.e=null}   /* 한동안 못 찾으면 선을 거둠 */
+      /* 2) 멈추면 주변을 넓게 찾아 다시 붙기 */
+      if(fmv||now-(l.searchAt||0)<300)continue;l.searchAt=now;
       const m=matchLamp(l,h,40,3);
-      if(m.best>=l.ref*.6){applyCorr(l,m.err);l.lost=false;l.lockAt=now;const was=l.on;lampFire(l,h,was);   /* 다시 찾음 */
+      if(m.best>=l.ref*.6){applyCorr(l,m.err);l.lost=false;l.lostDark=0;l.lockAt=now;const was=l.on;if(l.e&&!l.e.dead&&was){l.brightAt=now;continue}lampFire(l,h,was&&now-l.lostAt<1500);   /* 오래 놓쳤다 찾으면 전류를 다시 흘려 보여줌 */
         if(!was){toast("⚡ 스위치 ON · 벽 속 전류가 이 조명으로")}}
-      else if(now-l.lostAt>2500){const s=lampStat(l,h);                /* 오래 못 찾고, 원래 자리가 어두우면 꺼진 것 */
-        if(s.vis>.5&&s.c<l.ref*.35){l.lost=false;if(l.on){l.on=false;toast("스위치 OFF · 회로가 끊겼어요")}}}
       continue}
     const s=lampStat(l,h);
     if(s.vis<.35)continue;                                   /* 화면 밖이면 상태 유지 */
@@ -363,8 +368,11 @@ function senseLamps(h,B,used){
       if(s.c>onTh){l.brightAt=now;if(!mv)l.ref=l.ref*.9+s.c*.1}
       if(s.c<offTh){if(l.offN===0)l.darkFrom=now;
         /* 폰이 멈춰 있고 바로 전까지 전등을 붙잡고 있었을 때만 '꺼짐' */
-        if(!mv&&l.darkFrom-(l.brightAt||0)<700){if(++l.offN>=3){l.offC=l.offC==null?s.c:l.offC*.7+s.c*.3;l.on=false;l.offN=0;if(l.e)l.e.dead=now;l.e=null;toast("스위치 OFF · 회로가 끊겼어요");cool=Date.now()+800}}
-        else if(!mv){l.offN=0;l.lost=true;l.lostAt=now;if(l.e){l.e.dead=now;l.e=null}}}
+        if(!fmv&&l.darkFrom-(l.brightAt||0)<1000&&now-(l.firedAt||0)>1200){
+          /* 꺼졌다고 하기 전에: 혹시 위치만 살짝 밀린 거면(바로 옆에 똑같은 모양이 밝게 있으면) 다시 붙이고 넘어감 */
+          const mm=matchLamp(l,h,5);if(mm.best>=l.ref*.8&&Math.hypot(mm.err[0],mm.err[1])<=5){applyCorr(l,mm.err);l.lockAt=now;l.offN=0;continue}
+          if(++l.offN>=3){l.offC=l.offC==null?s.c:l.offC*.7+s.c*.3;l.on=false;l.offN=0;if(l.e)l.e.dead=now;l.e=null;toast("스위치 OFF · 회로가 끊겼어요");cool=Date.now()+800}}
+        else if(!fmv){l.offN=0;l.lost=true;l.lostAt=now;}}
       else{l.offN=0;
         /* 따로 떨어진 전등이면 켜져 있는 동안 모양도 다시 따기 (기울어져도 맞게) */
         if(!l.capped&&l.e&&!l.e.dead){const d=hiD(T,l.T),b=floodAt(h,Math.round(l.cx+d[0]),Math.round(l.cy+d[1]));
@@ -372,7 +380,7 @@ function senseLamps(h,B,used){
     }else{
       if(!mv&&s.c<offTh)l.offC=l.offC==null?s.c:l.offC*.9+s.c*.1;
       /* 꺼진 동안엔 위치가 조금 밀렸을 수 있으니 근처를 같이 봄 */
-      const m=matchLamp(l,h,6),c2=Math.max(s.c,m.best);
+      const m=matchLamp(l,h,4),c2=Math.max(s.c,m.best);
       if(c2>onTh){if(++l.onN>=2){l.onN=0;if(m.best>s.c)applyCorr(l,m.err);l.lockAt=now;lampFire(l,h);toast("⚡ 스위치 ON · 벽 속 전류가 이 조명으로");cool=Date.now()+800}}else l.onN=0}
   }
 }
@@ -474,9 +482,9 @@ function lockLamps(){
   for(const l of lamps){if(!l.on||l.lost||!l.sPx)continue;
     if(l.kind==="mon"){const m=matchPatch(l,h,6);if(m.best<38){applyCorr(l,m.err);l.lockAt=now}continue}
     const m=matchLamp(l,h,12,2);
-    if(m.best>=l.ref*.5){applyCorr(l,m.err);l.lockAt=now;continue}
+    const eN=Math.hypot(m.err[0],m.err[1]);if(m.best>=l.ref*.5&&(eN<=5||fastMoving()||(eN<=12&&lampStat(l,h).c>l.ref*.45))){applyCorr(l,m.err);l.lockAt=now;continue}   /* 한 번에 크게 튀면 옆 띠로 착각한 것: 보정 안 함 */
     /* 움직이는 중에 놓치면 '꺼짐'이 아니라 '놓침' → 조용히 선 숨기고 멈추면 다시 찾기 */
-    if(moving()&&now-l.lockAt>300){l.lost=true;l.lostAt=now;if(l.e){l.e.dead=now;l.e=null}}}
+    if(fastMoving()&&now-l.lockAt>300){l.lost=true;l.lostAt=now;}}
 }
 window.__monCands=()=>{const out=[];for(let y=Math.floor(HH*.35);y<HH*.9;y+=6)for(let x=6;x<HW-6;x+=6){const m=monitorAt(x,y);if(m){const s_=N2S((m.cx+.5)/HW,(m.cy+.5)/HH);out.push([Math.round(s_[0]/dpr),Math.round(s_[1]/dpr),m.a])}}return out};
 window.__T=()=>T.map(x=>+x.toFixed(1));
