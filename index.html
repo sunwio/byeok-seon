@@ -369,10 +369,12 @@ function senseLamps(h,B,used){
     if(l.kind==="mon")continue;
     if(l.lost){
       /* 1) 있어야 할 자리가 계속 어두우면 '꺼짐' (흔들리는 중이어도 판단) */
-      if(now-l.lostAt>400){const s=lampStat(l,h),lo=l.offC!=null?l.offC:l.ref*.3,offTh=lo+Math.max(12,l.ref-lo)*.45;
-        if(s.vis>.5&&s.c<offTh){if((l.lostDark=(l.lostDark||0)+1)>=(fmv?4:2)){l.lost=false;l.lostDark=0;if(l.on){l.on=false;if(l.e){l.e.dead=now;l.e=null}l.offC=l.offC==null?s.c:l.offC*.7+s.c*.3;toast("스위치 OFF · 회로가 끊겼어요")}continue}}else l.lostDark=0}
-      {const s=lampStat(l,h),lo=l.offC!=null?l.offC:l.ref*.3,onTh=lo+Math.max(12,l.ref-lo)*.7;   /* 원래 자리가 다시 밝으면 그 자리 그대로 */
-        if(!fmv&&s.vis>.5&&s.c>onTh){if((l.lostBright=(l.lostBright||0)+1)>=3){l.lost=false;l.lostBright=0;l.lostDark=0;l.lockAt=now;const was=l.on;if(!(l.e&&!l.e.dead&&was))lampFire(l,h,was&&now-l.lostAt<1500);if(!was)toast("⚡ 스위치 ON · 벽 속 전류가 이 조명으로");continue}}else l.lostBright=0}
+      {const sv=lampStat(l,h);if(sv.vis<.5)l.leftView=now}   /* 화면 밖으로 나갔다 들어오는 중이면 꺼짐 판단 안 함 */
+      if(now-l.lostAt>400&&now-(l.leftView||0)>1500&&(l.leftView||0)<l.lostAt-50){const s=lampStat(l,h),lo=l.offC!=null?l.offC:l.ref*.3,offTh=lo+Math.max(12,l.ref-lo)*.45;
+        if(s.vis>.7&&s.c<offTh){if((l.lostDark=(l.lostDark||0)+1)>=(fmv?4:2)){l.lost=false;l.lostDark=0;if(l.on){l.on=false;if(l.e){l.e.dead=now;l.e=null}l.offC=l.offC==null?s.c:l.offC*.7+s.c*.3;toast("스위치 OFF · 회로가 끊겼어요")}continue}}else l.lostDark=0}
+      {const s=lampStat(l,h),lo=l.offC!=null?l.offC:l.ref*.3,onTh=lo+Math.max(12,l.ref-lo)*.6,mm=fmv?null:matchLamp(l,h,4);   /* 원래 자리(바로 옆 포함)가 다시 밝으면 그 자리로 */
+        if(mm&&mm.best>s.c&&mm.best>onTh)applyCorr(l,mm.err);
+        if(!fmv&&s.vis>.5&&Math.max(s.c,mm?mm.best:-1e9)>onTh){if((l.lostBright=(l.lostBright||0)+1)>=3){l.lost=false;l.lostBright=0;l.lostDark=0;l.lockAt=now;const was=l.on;if(!(l.e&&!l.e.dead&&was))lampFire(l,h,was&&now-l.lostAt<1500);if(!was)toast("⚡ 스위치 ON · 벽 속 전류가 이 조명으로");continue}}else l.lostBright=0}
       if(l.e&&now-l.lostAt>1200){l.e.dead=now;l.e=null}   /* 한동안 못 찾으면 선을 거둠 */
       /* 2) 멈추면 주변을 넓게 찾아 다시 붙기 */
       if(fmv||now-(l.searchAt||0)<300)continue;l.searchAt=now;
