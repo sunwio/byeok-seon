@@ -128,7 +128,7 @@ const [sm,sx]=mk(),[hm,hx]=mk(),[tc,tx]=mk(),[am,ax]=mk();
 let hint=null,hintAt=0,ripples=[],soundOn=true,ac=null,hist=[],cool=0,fx=[],dpr=Math.min(2,devicePixelRatio||1),showAI=true;
 const params=new URLSearchParams(location.search);
 
-let camAt=0,started=false,vr=0,slowMode=false,lockN=0;
+let senseN=0,camAt=0,started=false,vr=0,slowMode=false,lockN=0;
 function dims(){const r=(v.videoHeight||720)/(v.videoWidth||1280);vr=r;
   GH=Math.round(GW*r);HH=Math.round(HW*r);TH=Math.round(TW*r);AH=Math.round(AW*r);
   sm.width=GW;sm.height=GH;hm.width=HW*PP;hm.height=HH*PP;tc.width=TW;tc.height=TH;am.width=256;am.height=Math.round(256*r)}
@@ -284,6 +284,7 @@ const hiD=(Ta,Tb)=>[(Ta[0]-Tb[0])*HW/TW,(Ta[1]-Tb[1])*HH/TH];
 const inside=(x,y,mg)=>x>=mg&&y>=mg&&x<HW-mg&&y<HH-mg;
 
 function sense(){
+  if(slowMode&&(senseN++&1))return;   /* 느린 폰: 0.2초마다 */
   if(v.readyState<2)return;const h=H(),B=blobsOf(h),cur={B,T:T.slice(),h};
   hRing.push({h,T:T.slice(),t:performance.now()});if(hRing.length>14)hRing.shift();
   bHist.push(cur);if(bHist.length>7)bHist.shift();$("#lv i").style.width=Math.min(100,mean(h)/2.55)+"%";
@@ -671,7 +672,7 @@ function reanchor(e,bs,lab){
 let tt;function toast(s){if(/스위치 OFF/.test(s))everOff=true;if(/스위치 ON/.test(s)&&everOff)everOnEvt=true;try{if(navigator.vibrate){if(/스위치 ON|다시 흘러/.test(s))navigator.vibrate([25,40,60]);else if(/스위치 OFF/.test(s))navigator.vibrate(60)}}catch(e){}const e=$("#toast");e.textContent=s;e.classList.add("show");clearTimeout(tt);tt=setTimeout(()=>e.classList.remove("show"),2200)}
 
 const CLIMB=1.4,FILL=.8;
-function loop(now){
+function loop(now){const _t0=performance.now();
   g.clearRect(0,0,c.width,c.height);g.lineCap="round";g.lineJoin="round";
   /* AI가 찾은 벽-천장 모서리 */
   if(showAI&&segFresh()){const sh=shiftBy([T[0]-seg.T[0],T[1]-seg.T[1]]);g.save();g.translate(sh[0],sh[1]);
@@ -734,18 +735,18 @@ function loop(now){
     /* 전류 알갱이: 선을 따라 계속 흘러가는 빛 */
     if(grow>=1&&!e.dead&&e.L>0){const at=dd=>{for(let i=1;i<e.p.length;i++)if(e.segL[i]>=dd){const t=(dd-e.segL[i-1])/Math.max(1e-6,e.segL[i]-e.segL[i-1]);return[e.p[i-1][0]+(e.p[i][0]-e.p[i-1][0])*t,e.p[i-1][1]+(e.p[i][1]-e.p[i-1][1])*t]}return e.p[e.p.length-1]};
       const sp=700*dpr;g.fillStyle="#fff";g.shadowColor="#ff1f3d";g.shadowBlur=14*dpr;
-      for(let k=0;k<2;k++){const d0=((now/1000*sp)+k*e.L/2)%e.L;for(let j=0;j<6;j++){const q=at(Math.max(0,d0-j*7*dpr));g.globalAlpha=(e.dead?.0:1)*(1-j/6);g.beginPath();g.arc(q[0],q[1],(3.6-j*.45)*dpr,0,7);g.fill()}}
+      for(let k=0;k<(slowMode?1:2);k++){const d0=((now/1000*sp)+k*e.L/2)%e.L;for(let j=0;j<6;j++){const q=at(Math.max(0,d0-j*7*dpr));g.globalAlpha=(e.dead?.0:1)*(1-j/6);g.beginPath();g.arc(q[0],q[1],(3.6-j*.45)*dpr,0,7);g.fill()}}
       g.globalAlpha=1;g.shadowBlur=0}
     /* 도착하는 순간 번쩍 */
     if(age>=CLIMB&&age<CLIMB+.6&&!e.dead){const k=(age-CLIMB)/.6,q=e.p[e.p.length-1];g.strokeStyle=`rgba(255,255,255,${1-k})`;g.lineWidth=3*dpr*(1-k)+1;
       g.beginPath();g.arc(q[0],q[1],(8+70*k)*dpr,0,7);g.stroke();g.fillStyle=`rgba(255,60,90,${.5*(1-k)})`;g.beginPath();g.arc(q[0],q[1],(10+30*k)*dpr,0,7);g.fill()}
     /* 전등 테두리에서 튀는 작은 스파크 */
-    if(fill>=1&&!e.dead&&e.px.length&&Math.random()<.35){const n=1+(Math.random()*2|0);g.strokeStyle="#fff";g.shadowColor="#ff1f3d";g.shadowBlur=10*dpr;g.lineWidth=1.3*dpr;
+    if(!slowMode&&fill>=1&&!e.dead&&e.px.length&&Math.random()<.35){const n=1+(Math.random()*2|0);g.strokeStyle="#fff";g.shadowColor="#ff1f3d";g.shadowBlur=10*dpr;g.lineWidth=1.3*dpr;
       for(let k=0;k<n;k++){const p=e.px[Math.random()*e.px.length|0];let x=p[0],y=p[1],an=Math.random()*6.28;g.beginPath();g.moveTo(x,y);
         for(let j=0;j<3;j++){an+=(Math.random()-.5)*1.6;x+=Math.cos(an)*6*dpr;y+=Math.sin(an)*6*dpr;g.lineTo(x,y)}g.stroke()}g.shadowBlur=0}
     g.restore();
   }
-  g.globalAlpha=1;requestAnimationFrame(loop);
+  g.globalAlpha=1;if(window.__PF){const d_=performance.now()-_t0;window.__PF.draw=window.__PF.draw?window.__PF.draw*.9+d_*.1:d_}requestAnimationFrame(loop);
 }
 
 /* 깜빡일 때 '틱틱' 릴레이 소리 */
