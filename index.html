@@ -288,7 +288,10 @@ function sense(){
   const old=bHist[0],prev=bHist[bHist.length-2],d=hiD(T,old.T),dp=hiD(T,prev.T),fresh=[];
   if(mean(old.h)<mean(h)*.55||mean(prev.h)<mean(h)*.55)return;   /* 화면 전체가 깜깜했던 순간(카메라 끊김)은 무시 */
   /* 다른 곳 불이 꺼지면 카메라가 노출을 올려서 화면 전체가 밝아짐 → 그때 밝아진 띠는 '켜진' 게 아님 */
-  {const med=arr=>{const q=[];for(let i=0;i<arr.length;i+=7)q.push(arr[i]);q.sort((a,b)=>a-b);return q[q.length>>1]};if(med(h)>med(old.h)*1.12+2&&med(h)<med(old.h)*1.45)return}
+  /* 같은 순간 어디선가 불이 '꺼졌다면'(예전 밝은 덩어리가 사라짐) 카메라 노출 보정으로 다른 곳이 밝아진 것 → 무시.
+     방 전체를 한꺼번에 켤 때는 사라진 덩어리가 없으니 그대로 감지 */
+  if(old.B.list.some(q=>{if(q.a<30)return false;const X=Math.round(q.cx+d[0]),Y=Math.round(q.cy+d[1]);if(!inside(X,Y,3))return false;
+    if(B.list.some(b=>Math.hypot(b.cx-X,b.cy-Y)<Math.max(14,Math.sqrt(q.a)*1.5)))return false;return h[Y*HW+X]<180}))return;
   /* 이미 등록된 전등 자리는 빼고 */
   const nearLamp=b=>lamps.some(l=>{const dd=hiD(T,l.T);return b.cx>l.bb[0]+dd[0]-6&&b.cx<l.bb[2]+dd[0]+6&&b.cy>l.bb[1]+dd[1]-6&&b.cy<l.bb[3]+dd[1]+6});
   for(const b of B.list){if(used.has(b.id)||nearLamp(b))continue;
@@ -311,7 +314,7 @@ function sense(){
     cool=Date.now()+1200;bHist=[cur]}
 }
 /* ── 전등 등록: 켜진 전등을 화면에서 누르면 그 전등만 지켜본다 ── */
-let lamps=[],quietFire=false,preFire=0,hRing=[];
+let reExtra=null,lamps=[],quietFire=false,preFire=0,hRing=[];
 /* 같은 스위치로 '방금 함께 켜진' 다른 띠들도 찾기 (303은 스위치 하나에 여러 줄이 같이 켜짐) */
 function zoneEdges(l,h){
   const now=performance.now(),old=hRing.find(x=>now-x.t>=600&&now-x.t<=1500);if(!old)return[];
@@ -358,7 +361,7 @@ function lampFire(l,h,quiet){
   const d=hiD(T,l.T),b=floodAt(h,Math.round(l.cx+d[0]),Math.round(l.cy+d[1]));
   if(!l.capped&&b&&b.a>l.a0*.5&&b.a<l.a0*1.8)setLampShape(l,b);
   const d2=hiD(T,l.T),edge=l.edge.map(([x,y])=>[x+d2[0],y+d2[1]]);
-  const extra=quiet||!l.everOn?[]:zoneEdges(l,h);l.everOn=true;
+  const extra=reExtra||(quiet||!l.everOn?[]:zoneEdges(l,h));reExtra=null;l.everOn=true;
   quietFire=!!quiet;l.e=fire(edge,[{cx:l.cx+d2[0],cy:l.cy+d2[1]}],l,extra);quietFire=false;l.on=true;l.lockAt=l.brightAt=l.firedAt=performance.now()}
 function senseLamps(h,B,used){
   const mv=moving(),fmv=fastMoving(),now=performance.now();
@@ -367,12 +370,15 @@ function senseLamps(h,B,used){
     if(l.lost){
       /* 1) 있어야 할 자리가 계속 어두우면 '꺼짐' (흔들리는 중이어도 판단) */
       if(now-l.lostAt>400){const s=lampStat(l,h),lo=l.offC!=null?l.offC:l.ref*.3,offTh=lo+Math.max(12,l.ref-lo)*.45;
-        if(s.vis>.5&&s.c<offTh){if(++l.lostDark>=(fmv?4:2)){l.lost=false;l.lostDark=0;if(l.on){l.on=false;if(l.e){l.e.dead=now;l.e=null}l.offC=l.offC==null?s.c:l.offC*.7+s.c*.3;toast("스위치 OFF · 회로가 끊겼어요")}continue}}else l.lostDark=0}
+        if(s.vis>.5&&s.c<offTh){if((l.lostDark=(l.lostDark||0)+1)>=(fmv?4:2)){l.lost=false;l.lostDark=0;if(l.on){l.on=false;if(l.e){l.e.dead=now;l.e=null}l.offC=l.offC==null?s.c:l.offC*.7+s.c*.3;toast("스위치 OFF · 회로가 끊겼어요")}continue}}else l.lostDark=0}
+      {const s=lampStat(l,h),lo=l.offC!=null?l.offC:l.ref*.3,onTh=lo+Math.max(12,l.ref-lo)*.7;   /* 원래 자리가 다시 밝으면 그 자리 그대로 */
+        if(!fmv&&s.vis>.5&&s.c>onTh){if((l.lostBright=(l.lostBright||0)+1)>=3){l.lost=false;l.lostBright=0;l.lostDark=0;l.lockAt=now;const was=l.on;if(!(l.e&&!l.e.dead&&was))lampFire(l,h,was&&now-l.lostAt<1500);if(!was)toast("⚡ 스위치 ON · 벽 속 전류가 이 조명으로");continue}}else l.lostBright=0}
       if(l.e&&now-l.lostAt>1200){l.e.dead=now;l.e=null}   /* 한동안 못 찾으면 선을 거둠 */
       /* 2) 멈추면 주변을 넓게 찾아 다시 붙기 */
       if(fmv||now-(l.searchAt||0)<300)continue;l.searchAt=now;
       const m=matchLamp(l,h,40,3);
-      if(m.best>=l.ref*.6){applyCorr(l,m.err);l.lost=false;l.lostDark=0;l.lockAt=now;const was=l.on;if(l.e&&!l.e.dead&&was){l.brightAt=now;continue}lampFire(l,h,was&&now-l.lostAt<1500);   /* 오래 놓쳤다 찾으면 전류를 다시 흘려 보여줌 */
+      const sure=m.second<m.best*.8;   /* 비슷한 띠가 여럿이면 함부로 옮겨 붙지 않음 */
+      if(m.best>=l.ref*.6&&sure){applyCorr(l,m.err);l.lost=false;l.lostDark=0;l.lockAt=now;const was=l.on;if(l.e&&!l.e.dead&&was){l.brightAt=now;continue}lampFire(l,h,was&&now-l.lostAt<1500);   /* 오래 놓쳤다 찾으면 전류를 다시 흘려 보여줌 */
         if(!was){toast("⚡ 스위치 ON · 벽 속 전류가 이 조명으로")}}
       continue}
     const s=lampStat(l,h);
@@ -486,7 +492,9 @@ function matchLamp(l,h,R,st){st=st||1;
   if(st>1){const q0=[qx,qy];for(let oy=q0[1]-st+1;oy<=q0[1]+st-1;oy++)for(let ox=q0[0]-st+1;ox<=q0[0]+st-1;ox++){const v_=M[ox+","+oy]!==undefined?M[ox+","+oy]:sc(ox,oy);M[ox+","+oy]=v_;if(v_>best){best=v_;qx=ox;qy=oy}}}
   const g_=(x,y)=>M[x+","+y]!==undefined?M[x+","+y]:sc(x,y);
   const fx_=qx+sub_(g_(qx-1,qy),best,g_(qx+1,qy)),fy_=qy+sub_(g_(qx,qy-1),best,g_(qx,qy+1));
-  return{best,err:[fx_-d[0],fy_-d[1]]};
+  /* 두 번째로 잘 맞는 (멀리 떨어진) 자리: 격자 띠처럼 비슷한 게 여럿이면 헷갈리는 것 */
+  let second=-1e9;for(const k in M){const [x,y]=k.split(",").map(Number);if(Math.hypot(x-qx,y-qy)>6&&M[k]>second)second=M[k]}
+  return{best,second,err:[fx_-d[0],fy_-d[1]]};
 }
 function applyCorr(l,err){const cx_=err[0]*TW/HW,cy_=err[1]*TH/HH;l.T[0]-=cx_;l.T[1]-=cy_;if(l.e&&!l.e.dead){l.e.T0[0]-=cx_;l.e.T0[1]-=cy_}}
 function lockLamps(){
@@ -533,6 +541,8 @@ async function aiTick(){
     const edge=boundary(lab),lines=fitCorner(edge);
     const fresh=!seg||Date.now()-seg.at>8000;
     seg={lab,mon,T:T0,at:Date.now(),edge:lines?lines.edge:edge,segs:lines?lines.segs:null,scan:fresh?performance.now():(seg.scan||0),mesh:null};
+    /* AI가 늦게 켜졌으면: 화면 가장자리로 그렸던 선을 벽을 타는 길로 다시 */
+    {const h_=H();for(const l of lamps){if(l.on&&!l.lost&&l.e&&!l.e.dead&&l.e.rk==='basic'&&performance.now()-l.e.t0>1500){const dx=hiD(T,l.e.xT||T);reExtra=(l.e.extra||[]).map(([x,y])=>[x+dx[0],y+dx[1]]);if(!reExtra.length)reExtra=null;l.e.dead=performance.now()-700;l.e=null;lampFire(l,h_,true)}}}
     {let w=0,m_=0;for(let k=0;k<lab.length;k++)if(lab[k]===1)w++;for(let k=0;k<mon.length;k++)if(mon[k])m_++;const ok=w>lab.length*.05;
       $("#ai").textContent=(ok?"AI · 벽 인식됨":"AI · 벽이 보이게 비춰 주세요")+(m_>mon.length*.003?" · 모니터 보임":"");$("#ai").classList.toggle("ok",ok)}
   }catch(e){}
@@ -619,8 +629,8 @@ function fire(edge,blob,lamp,extra){
   const px=edge.map(([x,y])=>N2S((x+.5)/HW,(y+.5)/HH)),W=c.width;if(!px.length)return;
   let cx=0;px.forEach(p=>cx+=p[0]);cx/=px.length;
   const mon=lamp&&lamp.kind==="mon",left=cx<W/2,ei=px.reduce((b,p,i)=>(mon?p[1]>px[b][1]:(left?p[0]<px[b][0]:p[0]>px[b][0]))?i:b,0),entry=px[ei];
-  const r=mon?routeFloor(entry):((segFresh()&&routeAI(entry))||routeBasic(entry));
-  const e={pre:preFire,p:r.pts,T0:T.slice(),bT:T.slice(),bcs:blob?blob.map(b=>[b.cx,b.cy]):[],miss:0,t0:performance.now(),dead:0,demo:!blob&&!lamp,lamp,extra:extra||[],xT:T.slice()};
+  const rA=mon?null:(segFresh()&&routeAI(entry)),r=mon?routeFloor(entry):(rA||routeBasic(entry));
+  const e={rk:mon?'floor':(rA?'ai':'basic'),pre:preFire,p:r.pts,T0:T.slice(),bT:T.slice(),bcs:blob?blob.map(b=>[b.cx,b.cy]):[],miss:0,t0:performance.now(),dead:0,demo:!blob&&!lamp,lamp,extra:extra||[],xT:T.slice()};
   build(e,edge.concat(e.extra));let L=0;e.segL=[0];for(let i=1;i<e.p.length;i++){L+=Math.hypot(e.p[i][0]-e.p[i-1][0],e.p[i][1]-e.p[i-1][1]);e.segL.push(L)}e.L=L;
   fx.push(e);if(fx.length>6)fx[0].dead=fx[0].dead||performance.now();
   if(preFire){tick(preFire);setTimeout(zap,preFire*1000)}else if(!quietFire&&!lamp){zap();toast(r.corner?"⚡ 스위치 ON · 벽을 타고 천장 모서리를 따라":"⚡ 스위치 ON · 벽 속 전류가 이 조명으로")}else if(!quietFire)zap();
