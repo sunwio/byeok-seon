@@ -35,8 +35,12 @@ video,canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
 #bar button.act{background:#ff1f3d55;border-color:var(--red)}
 #bar .sp{flex:1}
 #lv{display:none;flex:1;height:6px;border-radius:3px;background:#ffffff22;overflow:hidden}#lv i{display:block;height:100%;width:0;background:var(--ink);transition:width .15s}
-#toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);font:700 16px "Noto Sans KR";background:#000b;border:1px solid var(--red);color:#fff;padding:10px 16px;border-radius:12px;opacity:0;transition:opacity .4s;z-index:4;white-space:nowrap}
+#toast{position:fixed;left:50%;bottom:calc(150px + env(safe-area-inset-bottom));transform:translateX(-50%);font:700 16px "Noto Sans KR";background:#000b;border:1px solid var(--red);color:#fff;padding:10px 16px;border-radius:12px;opacity:0;transition:opacity .4s;z-index:4;white-space:nowrap}
 #toast.show{opacity:1}
+#coach{position:fixed;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:4;display:flex;gap:10px;align-items:center;background:#111c;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);border:1px solid #ffffff22;border-radius:14px;padding:12px 14px;font:600 15px/1.4 "Noto Sans KR",sans-serif;color:#fff;pointer-events:none;transition:opacity .4s}
+#coach i{flex:none;width:28px;height:28px;border-radius:50%;background:var(--red);color:#fff;font:800 14px/28px "Noto Sans KR";text-align:center;font-style:normal;animation:cpulse 1.6s infinite}
+@keyframes cpulse{50%{box-shadow:0 0 0 8px #ff1f3d33}}
+#coach.hide{opacity:0}
 #flash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:6;transition:opacity .35s}
 </style>
 </head>
@@ -45,7 +49,7 @@ video,canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
 <canvas id="c"></canvas>
 <div id="hud"><div class="t">벽 속의 선</div><div class="s" id="st">켜져 있는 전등을 화면에서 눌러 등록하세요</div><span id="ai">AI 준비 중</span></div>
 <div id="bar"><button id="snd">소리</button><button id="aib" class="act">AI 보기</button><div id="lv"><i></i></div><span class="sp"></span><button id="cap" aria-label="사진 저장">사진 저장</button><button id="clr" hidden>등록 지우기</button><button id="demo" hidden>시연</button></div>
-<div id="toast"></div><div id="flash"></div>
+<div id="coach" hidden><i></i><span></span></div><div id="toast"></div><div id="flash"></div>
 
 <div id="intro">
   <svg class="ithread" viewBox="0 0 400 120" preserveAspectRatio="none" aria-hidden="true"><path d="M-10 90 C 60 70, 110 104, 170 84 C 205 72, 222 44, 208 28 C 196 14, 176 24, 184 44 C 192 66, 232 80, 280 74 S 360 56, 410 62"/></svg>
@@ -134,7 +138,11 @@ function resetAll(msg){refG=null;hC=null;mvHist=[];bHist=[];hRing=[];seg=null;fx
 function size(){const w0=c.width,h0=c.height;c.width=innerWidth*dpr;c.height=innerHeight*dpr;
   if(started&&w0&&(Math.abs(w0/h0-c.width/c.height)>.2)){setTimeout(()=>{dims();resetAll("화면이 돌아가서 등록을 다시 해 주세요")},400)}
   if(started&&seg)seg.mesh=null}
-if(/KAKAOTALK|Instagram|FBAN|FBAV|NAVER|Line\//i.test(navigator.userAgent)){const e=$("#inapp");if(e)e.hidden=false}
+/* 카카오톡·라인 안에서 열렸으면 바로 일반 브라우저(크롬·사파리)로 넘김 — 앱 안 브라우저는 카메라가 막혀 있음 */
+{const ua=navigator.userAgent;
+ if(/KAKAOTALK/i.test(ua)&&!sessionStorage.getItem("kx")){sessionStorage.setItem("kx","1");location.href="kakaotalk://web/openExternal?url="+encodeURIComponent(location.href)}
+ else if(/Line\//i.test(ua)&&!/openExternalBrowser=1/.test(location.search)){location.href=location.href+(location.search?"&":"?")+"openExternalBrowser=1"}
+ if(/KAKAOTALK|Instagram|FBAN|FBAV|NAVER|Line\//i.test(ua)){const e=$("#inapp");if(e)e.hidden=false}}
 {const t_=setInterval(()=>{const e=$("#aipre");if(!e){clearInterval(t_);return}const A=window.AI||{};e.textContent=A.ready?"AI 준비 완료":A.err?"AI 없이도 동작해요":"AI 준비 중"+(A.progress!=null?" "+A.progress+"%":"…")},400)}
 addEventListener("resize",size);size();
 
@@ -151,11 +159,11 @@ $("#go").onclick=async()=>{
     let m="카메라를 켤 수 없어요. ";
     if(!window.isSecureContext||!navigator.mediaDevices)m+="https 주소로 열어야 카메라가 켜져요. (파일을 직접 열거나 미리보기에서는 안 돼요)";
     else if(inapp)m+="카카오톡·인스타 안의 브라우저에서는 안 돼요. 오른쪽 위 메뉴 → '다른 브라우저로 열기'(크롬/사파리)를 눌러 주세요.";
-    else if(e&&e.name==="NotAllowedError")m+="카메라 권한이 막혀 있어요. 주소창 왼쪽 자물쇠(또는 '가가') → 카메라 허용 후 새로고침해 주세요.";
+    else if(e&&e.name==="NotAllowedError")m+=/iPhone|iPad/i.test(ua)?"카메라 권한이 꺼져 있어요. 주소창 왼쪽 'aA' → 웹사이트 설정 → 카메라 '허용' 후 다시 눌러 주세요. (안 보이면 설정 앱 → Safari → 카메라 → 허용)":/SamsungBrowser/i.test(ua)?"카메라 권한이 꺼져 있어요. 주소창 자물쇠 → 권한 → 카메라 허용 후 다시 눌러 주세요.":"카메라 권한이 꺼져 있어요. 주소창 왼쪽 아이콘 → 권한(사이트 설정) → 카메라 허용 후 다시 눌러 주세요.";
     else if(e&&e.name==="NotFoundError")m+="이 기기에서 카메라를 찾지 못했어요.";
     else if(e&&e.name==="NotReadableError")m+="다른 앱이 카메라를 쓰고 있어요. 카메라 앱을 닫고 다시 시도해 주세요.";
     else m+="("+(e&&e.name||"알 수 없는 오류")+")";
-    $("#err").textContent=m}
+    $("#err").textContent=m;$("#go").textContent="다시 시도"}
 };
 /* 지금 화면(카메라+빨간 선)을 사진으로 저장·공유 */
 $("#cap").onclick=async()=>{try{
@@ -241,6 +249,18 @@ function H0(){const now=performance.now();const W3=HW*PP,H3=HH*PP;hx.drawImage(v
   hC=a;hT=now;return a}
 const mean=a=>{let s=0;for(const x of a)s+=x;return s/a.length};
 let stateTxt="";
+/* 처음 온 사람이 다음에 뭘 하면 되는지 한 줄로 */
+let coachStep=-1,everOff=false,everOnEvt=false,coachHideAt=0;
+function coach(){const el=$("#coach");if(!el||!started)return;let n,t;
+  const L_=lamps.filter(l=>l.kind!=="mon");
+  if(!lamps.length){n="1";t="천장에서 <b>켜진 전등</b>을 화면에서 톡 눌러 보세요"}
+  else if(!everOff){n="2";t="옆 사람에게 그 전등 <b>스위치를 꺼 달라고</b> 해 보세요"}
+  else if(!everOnEvt){n="3";t="이제 <b>다시 켜 달라고</b> 하면 벽 속 전류가 흘러요"}
+  else{n="✓";t="전등을 다시 톡 누르면 또 흘러요 · <b>사진 저장</b>으로 남겨 보세요";if(!coachHideAt)coachHideAt=performance.now()+7000}
+  if(L_.length===0&&lamps.length){n="2";t="모니터 등록 완료 · 이번엔 <b>켜진 전등</b>도 톡 눌러 보세요"}
+  el.hidden=false;el.classList.toggle("hide",coachHideAt&&performance.now()>coachHideAt);
+  const key=n+t;if(key!==coachStep){coachStep=key;el.querySelector("i").textContent=n;el.querySelector("span").innerHTML=t}}
+setInterval(coach,300);
 function setState(t){if(t!==stateTxt){stateTxt=t;$("#st").textContent=t}}
 /* 조명 = 화면에서 하얗게 꽉 찬(포화된) 덩어리. 덩어리 단위로 찾아서 추적 */
 let bHist=[];
@@ -648,7 +668,7 @@ function reanchor(e,bs,lab){
   build(e,[].concat(...bs.map(b=>edgeOf(b,lab))).concat(e.extra||[]));
   let L=0;e.segL=[0];for(let i=1;i<e.p.length;i++){L+=Math.hypot(e.p[i][0]-e.p[i-1][0],e.p[i][1]-e.p[i-1][1]);e.segL.push(L)}e.L=L||keep;
 }
-let tt;function toast(s){try{if(navigator.vibrate){if(/스위치 ON|다시 흘러/.test(s))navigator.vibrate([25,40,60]);else if(/스위치 OFF/.test(s))navigator.vibrate(60)}}catch(e){}const e=$("#toast");e.textContent=s;e.classList.add("show");clearTimeout(tt);tt=setTimeout(()=>e.classList.remove("show"),2200)}
+let tt;function toast(s){if(/스위치 OFF/.test(s))everOff=true;if(/스위치 ON/.test(s)&&everOff)everOnEvt=true;try{if(navigator.vibrate){if(/스위치 ON|다시 흘러/.test(s))navigator.vibrate([25,40,60]);else if(/스위치 OFF/.test(s))navigator.vibrate(60)}}catch(e){}const e=$("#toast");e.textContent=s;e.classList.add("show");clearTimeout(tt);tt=setTimeout(()=>e.classList.remove("show"),2200)}
 
 const CLIMB=1.4,FILL=.8;
 function loop(now){
