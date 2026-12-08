@@ -143,7 +143,7 @@ function size(){const w0=c.width,h0=c.height;c.width=innerWidth*dpr;c.height=inn
  if(/KAKAOTALK/i.test(ua)&&!sessionStorage.getItem("kx")){sessionStorage.setItem("kx","1");location.href="kakaotalk://web/openExternal?url="+encodeURIComponent(location.href)}
  else if(/Line\//i.test(ua)&&!/openExternalBrowser=1/.test(location.search)){location.href=location.href+(location.search?"&":"?")+"openExternalBrowser=1"}
  if(/KAKAOTALK|Instagram|FBAN|FBAV|NAVER|Line\//i.test(ua)){const e=$("#inapp");if(e)e.hidden=false}}
-{const t_=setInterval(()=>{const e=$("#aipre");if(!e){clearInterval(t_);return}const A=window.AI||{};e.textContent=A.ready?"AI 준비 완료":A.err?"AI 없이도 동작해요":"AI 준비 중"+(A.progress!=null?" "+A.progress+"%":"…")},400)}
+{const t_=setInterval(()=>{const e=$("#aipre");if(!e){clearInterval(t_);return}const A=window.AI||{};e.textContent=A.ready?"AI 준비 완료":A.err?"AI 없이도 동작해요":A.progress>=100?"AI 준비 마무리 중…":"AI 준비 중"+(A.progress!=null?" "+A.progress+"%":"…")},400)}
 addEventListener("resize",size);size();
 
 $("#go").onclick=async()=>{
@@ -556,7 +556,7 @@ function startAI(){
   const t=setInterval(()=>{
     if(window.AI.ready){$("#ai").textContent="AI 켜짐 · 벽을 찾는 중"+(window.AI.dev==="webgpu"?" (GPU)":"");$("#ai").classList.add("ok");clearInterval(t);aiTick();setInterval(aiTick,window.AI.worker?2000:6000)}
     else if(window.AI.err){$("#ai").textContent="AI 없이 동작 중";clearInterval(t)}
-    else $("#ai").textContent="AI 불러오는 중"+(window.AI.progress!=null?" "+window.AI.progress+"%":"…");
+    else $("#ai").textContent=window.AI.progress>=100?"AI 준비 마무리 중… (지금도 체험 가능)":"AI 불러오는 중"+(window.AI.progress!=null?" "+window.AI.progress+"%":"…")+" · 지금도 체험 가능";
   },500);
 }
 async function aiTick(){
