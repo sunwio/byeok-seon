@@ -11,9 +11,18 @@
 html,body{margin:0;height:100%;background:#000;color:var(--ink);font:15px/1.5 "Noto Sans KR",system-ui,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none}
 video,canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
 #intro{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:center;padding:32px max(28px,env(safe-area-inset-left));background:#0b0b0c;z-index:5}
-#intro h1{font:800 44px/1.05 "Nanum Myeongjo",serif;margin:0 0 14px}
+#intro h1{font:800 46px/1.05 "Nanum Myeongjo",serif;margin:60px 0 12px}
 #intro p{color:var(--dim);margin:0 0 10px;max-width:30em}
-#intro b{color:var(--red)}
+#intro b{color:#ff4d66;font-weight:700}
+#intro .lead{font-size:16px;color:#d9d3c8;margin:0 0 22px}
+.ithread{position:absolute;left:0;top:max(18px,env(safe-area-inset-top));width:100%;height:110px;opacity:.95}
+.ithread path{fill:none;stroke:var(--red);stroke-width:2.4;stroke-linecap:round;stroke-dasharray:700;stroke-dashoffset:700;animation:draw 2.4s .2s ease-out forwards;filter:drop-shadow(0 0 4px #ff1f3d)}
+@keyframes draw{to{stroke-dashoffset:0}}
+.steps{list-style:none;padding:0;margin:0 0 6px;display:flex;flex-direction:column;gap:10px;max-width:380px}
+.steps li{display:flex;gap:12px;align-items:center;background:#ffffff0d;border:1px solid #ffffff14;border-radius:12px;padding:10px 12px;font-size:14px;color:#e8e2d8}
+.steps i{font-style:normal;flex:none;width:24px;height:24px;border-radius:50%;background:var(--red);color:#fff;font:800 13px/24px "Noto Sans KR";text-align:center}
+#inapp{font-size:13px;color:#ffd0d6;background:#ff1f3d22;border-radius:10px;padding:10px 12px;max-width:380px}
+#intro .foot{margin-top:18px;font-size:12px;color:#7d776e}
 #go{margin-top:22px;font:700 18px "Noto Sans KR";color:#fff;background:var(--red);border:0;border-radius:14px;min-height:56px;width:100%;max-width:360px}
 #err{color:var(--red);min-height:1.5em;margin-top:10px}
 #hud{position:fixed;left:0;right:0;top:0;padding:max(14px,env(safe-area-inset-top)) 16px 10px;background:linear-gradient(#000a,#0000);z-index:3;pointer-events:none}
@@ -24,31 +33,42 @@ video,canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
 #bar{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;align-items:center;padding:10px 14px max(12px,env(safe-area-inset-bottom));background:linear-gradient(#0000,#000c);z-index:3}
 #bar button{font:700 14px "Noto Sans KR";color:var(--ink);background:#ffffff1f;border:1px solid #ffffff33;border-radius:10px;min-height:44px;padding:0 12px;backdrop-filter:blur(6px)}
 #bar button.act{background:#ff1f3d55;border-color:var(--red)}
-#lv{flex:1;height:6px;border-radius:3px;background:#ffffff22;overflow:hidden}#lv i{display:block;height:100%;width:0;background:var(--ink);transition:width .15s}
+#bar .sp{flex:1}
+#lv{display:none;flex:1;height:6px;border-radius:3px;background:#ffffff22;overflow:hidden}#lv i{display:block;height:100%;width:0;background:var(--ink);transition:width .15s}
 #toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);font:700 16px "Noto Sans KR";background:#000b;border:1px solid var(--red);color:#fff;padding:10px 16px;border-radius:12px;opacity:0;transition:opacity .4s;z-index:4;white-space:nowrap}
 #toast.show{opacity:1}
+#flash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:6;transition:opacity .35s}
 </style>
 </head>
 <body>
 <video id="v" playsinline muted autoplay></video>
 <canvas id="c"></canvas>
 <div id="hud"><div class="t">벽 속의 선</div><div class="s" id="st">켜져 있는 전등을 화면에서 눌러 등록하세요</div><span id="ai">AI 준비 중</span></div>
-<div id="bar"><button id="snd">소리</button><button id="aib" class="act">AI 보기</button><div id="lv"><i></i></div><button id="clr" hidden>등록 지우기</button><button id="demo" hidden>시연</button></div>
-<div id="toast"></div>
+<div id="bar"><button id="snd">소리</button><button id="aib" class="act">AI 보기</button><div id="lv"><i></i></div><span class="sp"></span><button id="cap" aria-label="사진 저장">사진 저장</button><button id="clr" hidden>등록 지우기</button><button id="demo" hidden>시연</button></div>
+<div id="toast"></div><div id="flash"></div>
 
 <div id="intro">
+  <svg class="ithread" viewBox="0 0 400 120" preserveAspectRatio="none" aria-hidden="true"><path d="M-10 90 C 60 70, 110 104, 170 84 C 205 72, 222 44, 208 28 C 196 14, 176 24, 184 44 C 192 66, 232 80, 280 74 S 360 56, 410 62"/></svg>
   <h1>벽 속의 선</h1>
-  <p>소프트303 천장의 조명은 출입문 옆 스위치 6개와 <b>벽 속의 전선</b>으로 이어져 있어요.</p>
-  <p>① 카메라로 천장을 비추고, <b>켜져 있는 전등을 화면에서 톡</b> 눌러 등록하세요.<br>② 그 다음부터는 스위치를 끄고 켤 때마다 <b>빨간 전류</b>가 벽을 타고 그 전등으로 흘러갑니다.</p>
+  <p class="lead">매일 누르는 스위치와 천장의 조명 사이,<br>벽 속에 숨은 <b>전선</b>을 휴대폰으로 봅니다.</p>
+  <ol class="steps">
+    <li><i>1</i><span><b>카메라 켜기</b> 버튼을 누르고 천장을 비춰요</span></li>
+    <li><i>2</i><span><b>켜진 전등</b>이나 <b>모니터</b>를 화면에서 톡</span></li>
+    <li><i>3</i><span>옆 사람이 <b>스위치를 끄고 켜면</b> 전류가 흘러요</span></li>
+  </ol>
   <button id="go">카메라 켜기</button>
   <div id="err"></div>
-  <p style="margin-top:18px;font-size:12px">증강현실과아트 기말 전시 · 경영학과 박선우</p>
+  <p id="inapp" hidden>카카오톡·인스타 안에서 열었다면 카메라가 안 켜져요.<br>오른쪽 위 메뉴 → <b>다른 브라우저로 열기</b>(크롬·사파리)</p>
+  <p class="foot"><span id="aipre">AI 준비 중…</span> · 증강현실과아트 기말 전시 · 박선우</p>
 </div>
 
 <!-- AI: 화면을 벽/천장/바닥으로 나누는 공간 분할 모델 (SegFormer, ADE20K). 실패하면 AI 없이 동작 -->
 <script type="module">
 window.AI={ready:false};
-const CDN="https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.2";
+/* ?localai = 시험용: 같은 서버에 둔 모델·라이브러리로 (실제 배포에선 안 씀) */
+const LOCAL=new URLSearchParams(location.search).has("localai"),ORIG=location.origin;
+const CDN=LOCAL?ORIG+"/tjsweb/transformers.min.js":"https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.2";
+const ENVSET=LOCAL?`env.allowRemoteModels=false;env.allowLocalModels=true;env.localModelPath="${ORIG}/models/";env.backends.onnx.wasm.wasmPaths="${ORIG}/ort/";`:"env.allowLocalModels=false;";
 const MODEL="Xenova/segformer-b0-finetuned-ade-512-512";
 /* 무거운 AI는 별도 스레드(Worker)에서 → 인식하는 동안에도 화면 추적이 멈추지 않음 */
 /* 벽에 붙은 것(창문·문·칠판·포스터·블라인드…)도 '벽'으로, 조명은 '천장'으로 묶어서 끊김 없는 벽면을 얻음 */
@@ -56,22 +76,29 @@ const WALLISH=["wall","windowpane","door","screen door","curtain","painting","mi
 const MONITOR=["monitor","computer","crt screen","television receiver"];
 const CEILISH=["ceiling","light","chandelier"],KEEP=[...WALLISH,...CEILISH,...MONITOR,"floor","rug"];
 window.AIGROUPS={WALLISH,CEILISH,MONITOR,FLOOR:["floor","rug"]};
-const WORKER=`const KEEP=${JSON.stringify(KEEP)};import {pipeline,env,RawImage} from "${CDN}";env.allowLocalModels=false;let seg=null;
-self.onmessage=async e=>{try{if(!seg)seg=await pipeline("image-segmentation","${MODEL}");
- if(e.data.init){postMessage({id:e.data.id,ready:true});return}
+const WORKER=`const KEEP=${JSON.stringify(KEEP)};import {pipeline,env,RawImage} from "${CDN}";${ENVSET}let seg=null,dev="wasm";
+const files={};const prog=p=>{if(p&&p.status==="progress"&&p.file){files[p.file]=[p.loaded||0,p.total||0];let a=0,b=0;for(const k in files){a+=files[k][0];b+=files[k][1]}if(b>0)postMessage({progress:Math.round(a/b*100)})}};
+async function make(){
+  /* 빠른 GPU(WebGPU)가 있으면 먼저 시도하고, 시험 인식이 실패하면 일반(wasm)으로 */
+  if(self.navigator&&self.navigator.gpu){try{const s=await pipeline("image-segmentation","${MODEL}",{device:"webgpu",progress_callback:prog});
+    await s(new RawImage(new Uint8ClampedArray(64*64*3).fill(128),64,64,3));dev="webgpu";return s}catch(e){}}
+  const s=await pipeline("image-segmentation","${MODEL}",{progress_callback:prog});
+  await s(new RawImage(new Uint8ClampedArray(64*64*3).fill(128),64,64,3));dev="wasm";return s}
+self.onmessage=async e=>{try{if(!seg)seg=await make();
+ if(e.data.init){postMessage({id:e.data.id,ready:true,dev});return}
  const {w,h,buf}=e.data,img=new RawImage(new Uint8ClampedArray(buf),w,h,4),out=await seg(img.rgb()),m={};
  for(const o of out)if(KEEP.includes(o.label))m[o.label]={data:o.mask.data,width:o.mask.width,height:o.mask.height};
  postMessage({id:e.data.id,m})}catch(err){postMessage({id:e.data.id,err:String(err&&err.message||err)})}};`;
 async function mainThread(){
-  const T=await import(CDN);T.env.allowLocalModels=false;
-  const seg=await T.pipeline("image-segmentation",MODEL);
+  const T=await import(CDN);const env=T.env;eval(ENVSET);
+  const files={};const seg=await T.pipeline("image-segmentation",MODEL,{progress_callback:p=>{if(p&&p.status==="progress"&&p.file){files[p.file]=[p.loaded||0,p.total||0];let a=0,b=0;for(const k in files){a+=files[k][0];b+=files[k][1]}if(b>0)window.AI.progress=Math.round(a/b*100)}}});
   window.AI.run=async cv=>{const out=await seg(T.RawImage.fromCanvas(cv));const m={};out.forEach(o=>m[o.label]=o.mask);return m};
   window.AI.ready=true;
 }
 window.loadAI=async()=>{
   try{
     const wk=new Worker(URL.createObjectURL(new Blob([WORKER],{type:"text/javascript"})),{type:"module"});
-    let n=0;const wait={};wk.onmessage=e=>{const f=wait[e.data.id];delete wait[e.data.id];f&&f(e.data)};
+    let n=0;const wait={};wk.onmessage=e=>{if(e.data.progress!=null&&e.data.id==null){window.AI.progress=e.data.progress;return}const f=wait[e.data.id];delete wait[e.data.id];f&&f(e.data)};
     const call=(msg,tr)=>new Promise(r=>{const id=++n;wait[id]=r;wk.postMessage({...msg,id},tr||[])});
     const timer=new Promise(r=>setTimeout(()=>r({err:"timeout"}),150000));
     const r=await Promise.race([call({init:true}),timer]);
@@ -79,11 +106,13 @@ window.loadAI=async()=>{
     let fails=0;
     window.AI.run=async cv=>{const d=cv.getContext("2d").getImageData(0,0,cv.width,cv.height);const r=await Promise.race([call({w:cv.width,h:cv.height,buf:d.data.buffer},[d.data.buffer]),new Promise(z=>setTimeout(()=>z({err:"timeout"}),15000))]);
       if(r.err){if(++fails>=2&&!window.AI.fallback){window.AI.fallback=true;wk.terminate();window.AI.run=async()=>{throw new Error("switching")};mainThread().catch(()=>{})}throw new Error(r.err)}return r.m};
-    window.AI.ready=true;window.AI.worker=true;
+    window.AI.ready=true;window.AI.worker=true;window.AI.dev=r.dev;
   }catch(e){
     try{await mainThread()}catch(e2){window.AI.err=String(e2&&e2.message||e2)}
   }
 };
+if(!new URLSearchParams(location.search).has("mockai"))window.loadAI();
+window.__aiDbg=()=>({ready:window.AI.ready,dev:window.AI.dev,worker:window.AI.worker,err:window.AI.err,progress:window.AI.progress});
 </script>
 
 <script>
@@ -92,22 +121,31 @@ const $=s=>document.querySelector(s),v=$("#v"),c=$("#c"),g=c.getContext("2d");
 const GW=48,HW=200,TW=128,AW=64;let GH=36,HH=120,TH=96,AH=48;
 const mk=()=>{const k=document.createElement("canvas");return[k,k.getContext("2d",{willReadFrequently:true})]};
 const [sm,sx]=mk(),[hm,hx]=mk(),[tc,tx]=mk(),[am,ax]=mk();
-let ripples=[],soundOn=true,ac=null,hist=[],cool=0,fx=[],dpr=Math.min(2,devicePixelRatio||1),showAI=true;
+let hint=null,hintAt=0,ripples=[],soundOn=true,ac=null,hist=[],cool=0,fx=[],dpr=Math.min(2,devicePixelRatio||1),showAI=true;
 const params=new URLSearchParams(location.search);
 
-function size(){c.width=innerWidth*dpr;c.height=innerHeight*dpr}
+let camAt=0,started=false,vr=0,slowMode=false,lockN=0;
+function dims(){const r=(v.videoHeight||720)/(v.videoWidth||1280);vr=r;
+  GH=Math.round(GW*r);HH=Math.round(HW*r);TH=Math.round(TW*r);AH=Math.round(AW*r);
+  sm.width=GW;sm.height=GH;hm.width=HW*PP;hm.height=HH*PP;tc.width=TW;tc.height=TH;am.width=256;am.height=Math.round(256*r)}
+/* 화면이 돌아가거나 앱을 다녀오면: 화면 좌표가 바뀌니 추적을 새로 시작하고 등록은 다시 받기 */
+function resetAll(msg){refG=null;hC=null;mvHist=[];bHist=[];hRing=[];seg=null;fx.forEach(e=>e.dead=performance.now()-800);
+  lamps.forEach(l=>{if(l.e)l.e.dead=performance.now()-800});lamps=[];$("#clr").hidden=true;if(msg)toast(msg);setState("켜져 있는 전등을 화면에서 톡 눌러 등록하세요")}
+function size(){const w0=c.width,h0=c.height;c.width=innerWidth*dpr;c.height=innerHeight*dpr;
+  if(started&&w0&&(Math.abs(w0/h0-c.width/c.height)>.2)){setTimeout(()=>{dims();resetAll("화면이 돌아가서 등록을 다시 해 주세요")},400)}
+  if(started&&seg)seg.mesh=null}
+if(/KAKAOTALK|Instagram|FBAN|FBAV|NAVER|Line\//i.test(navigator.userAgent)){const e=$("#inapp");if(e)e.hidden=false}
+{const t_=setInterval(()=>{const e=$("#aipre");if(!e){clearInterval(t_);return}const A=window.AI||{};e.textContent=A.ready?"AI 준비 완료":A.err?"AI 없이도 동작해요":"AI 준비 중"+(A.progress!=null?" "+A.progress+"%":"…")},400)}
 addEventListener("resize",size);size();
 
 $("#go").onclick=async()=>{
   try{const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"},width:{ideal:1280}},audio:false});
-    v.srcObject=s;await v.play();$("#intro").remove();
+    v.srcObject=s;await v.play();$("#intro").remove();keepAwake();
     try{ac=new(window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}
-    const r=(v.videoHeight||720)/(v.videoWidth||1280);
-    GH=Math.round(GW*r);HH=Math.round(HW*r);TH=Math.round(TW*r);AH=Math.round(AW*r);
-    sm.width=GW;sm.height=GH;hm.width=HW*PP;hm.height=HH*PP;tc.width=TW;tc.height=TH;am.width=256;am.height=Math.round(256*r);
+    dims();started=true;camAt=performance.now();
     const PF={},timed=(n,f)=>()=>{const t=performance.now();f();const d=performance.now()-t;PF[n]=PF[n]?PF[n]*.9+d*.1:d};
     setInterval(timed('track',track),40);setInterval(timed('sense',sense),100);setInterval(timed('lock',lockLamps),40);
-    if(params.has('perf'))setInterval(()=>{$('#ai').textContent=Object.entries(PF).map(([k,v_])=>k+' '+v_.toFixed(1)+'ms').join(' · ')},500);window.__PF=PF;requestAnimationFrame(loop);startAI();
+    if(params.has('perf'))setInterval(()=>{$('#ai').textContent=Object.entries(PF).map(([k,v_])=>k+' '+v_.toFixed(1)+'ms').join(' · ')},500);window.__PF=PF;setInterval(()=>{slowMode=(PF.track||0)+(PF.lock||0)>28},3000);requestAnimationFrame(loop);startAI();
   }catch(e){
     const ua=navigator.userAgent,inapp=/KAKAOTALK|Instagram|FBAN|NAVER|Line\//i.test(ua);
     let m="카메라를 켤 수 없어요. ";
@@ -119,6 +157,25 @@ $("#go").onclick=async()=>{
     else m+="("+(e&&e.name||"알 수 없는 오류")+")";
     $("#err").textContent=m}
 };
+/* 지금 화면(카메라+빨간 선)을 사진으로 저장·공유 */
+$("#cap").onclick=async()=>{try{
+  const q=geo(),k=document.createElement("canvas");k.width=c.width;k.height=c.height;const x=k.getContext("2d");
+  x.drawImage(v,q.ox*dpr,q.oy*dpr,q.vw*q.k*dpr,q.vh*q.k*dpr);x.drawImage(c,0,0);
+  const fs=14*dpr;x.font=`700 ${fs}px "Noto Sans KR",sans-serif`;x.fillStyle="rgba(0,0,0,.5)";x.fillRect(0,k.height-fs*2.4,k.width,fs*2.4);
+  x.fillStyle="#fff";x.textBaseline="middle";x.fillText("벽 속의 선 · 소프트303",fs,k.height-fs*1.2);x.fillStyle="#ff4d66";x.textAlign="right";x.fillText("● 벽 속 전류",k.width-fs,k.height-fs*1.2);
+  const fl=$("#flash");fl.style.opacity=.8;setTimeout(()=>fl.style.opacity=0,120);
+  const blob=await new Promise(r=>k.toBlob(r,"image/jpeg",.9)),file=new File([blob],"byeok-seon.jpg",{type:"image/jpeg"});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file],title:"벽 속의 선"});return}catch(e){if(e&&e.name==="AbortError")return}}
+  const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="byeok-seon.jpg";document.body.appendChild(a);a.click();a.remove();toast("사진을 저장했어요");
+}catch(e){toast("사진 저장이 안 됐어요")}};
+document.addEventListener("visibilitychange",async()=>{if(document.hidden||!started)return;
+  keepAwake();try{if(ac&&ac.state!=="running")ac.resume()}catch(e){}
+  const tr=v.srcObject&&v.srcObject.getVideoTracks()[0];
+  if(!tr||tr.readyState==="ended"){try{const s2=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"},width:{ideal:1280}},audio:false});v.srcObject=s2;await v.play()}catch(e){toast("카메라를 다시 켜려면 새로고침해 주세요");return}}
+  else{try{await v.play()}catch(e){}}
+  setTimeout(()=>{if(Math.abs((v.videoHeight/v.videoWidth)-vr)>.05)dims();resetAll(lamps.length?"다시 돌아왔어요 · 전등을 다시 톡 눌러 주세요":"")},300)});
+/* 전시 중 화면이 꺼지지 않게 */
+let wl=null;const keepAwake=async()=>{try{if(navigator.wakeLock&&!wl){wl=await navigator.wakeLock.request("screen");wl.addEventListener("release",()=>wl=null)}}catch(e){}};
 $("#snd").onclick=()=>{soundOn=!soundOn;$("#snd").classList.toggle("act",!soundOn);$("#snd").textContent=soundOn?"소리":"음소거"};
 $("#aib").onclick=()=>{showAI=!showAI;$("#aib").classList.toggle("act",showAI)};
 
@@ -206,6 +263,11 @@ function sense(){
   hRing.push({h,T:T.slice(),t:performance.now()});if(hRing.length>14)hRing.shift();
   bHist.push(cur);if(bHist.length>7)bHist.shift();$("#lv i").style.width=Math.min(100,mean(h)/2.55)+"%";
   const used=new Set(),nowMs=performance.now();
+  /* 처음 쓰는 사람용: 등록 전에는 화면 가운데 근처의 켜진 전등 하나를 골라 '여기를 톡' 힌트 */
+  if(!lamps.length&&nowMs-(hintAt||0)>450){hintAt=nowMs;hint=null;
+    const ctr=S2N(c.width/2,c.height*.32),cx=ctr[0]*HW,cy=ctr[1]*HH,a0=S2N(c.width*.12,c.height*.16),a1=S2N(c.width*.88,c.height*.78);let best=-1e9,bp=null;
+    for(let y=Math.max(0,Math.floor(a0[1]*HH));y<Math.min(HH,a1[1]*HH);y+=2)for(let x=Math.max(0,Math.floor(a0[0]*HW));x<Math.min(HW,a1[0]*HW);x+=2){const v_=h[y*HW+x];if(v_<232)continue;const sc=v_-Math.hypot(x-cx,y-cy)*.9;if(sc>best){best=sc;bp=[x,y]}}
+    if(bp&&!moving()){const b=floodAt(h,bp[0],bp[1]);if(b)hint={x:bp[0],y:bp[1],T:T.slice()}}}
   const near=(b,x,y)=>Math.hypot(b.cx-x,b.cy-y)<Math.max(14,Math.sqrt(b.a)*1.5);
   /* 켜져 있는 조명(묶음) 계속 따라가기 / 다 사라지면 꺼진 것 */
   for(const e of fx){if(e.dead||e.demo||e.lamp)continue;const d=hiD(T,e.bT),got=[];let insideAny=false;
@@ -217,11 +279,15 @@ function sense(){
   if(lamps.length){if(Date.now()>cool)setState(lampMsg());return}
   if(moving()){bHist=[cur];setState("켜져 있는 전등을 화면에서 톡 눌러 등록하세요");return}
   if(Date.now()>cool)setState(fx.some(e=>!e.dead)?"불이 켜져 있어요 · 끄면 선이 사라져요":"켜져 있는 전등을 화면에서 톡 눌러 등록하세요");
-  if(bHist.length<7||Date.now()<cool)return;
+  if(bHist.length<7||Date.now()<cool||performance.now()-camAt<3000)return;   /* 카메라 켜진 직후엔 밝기가 자리 잡는 중이라 무시 */
   const old=bHist[0],prev=bHist[bHist.length-2],d=hiD(T,old.T),dp=hiD(T,prev.T),fresh=[];
+  if(mean(old.h)<mean(h)*.55||mean(prev.h)<mean(h)*.55)return;   /* 화면 전체가 깜깜했던 순간(카메라 끊김)은 무시 */
   for(const b of B.list){if(used.has(b.id))continue;
     const ox=b.cx-d[0],oy=b.cy-d[1];if(!inside(ox,oy,3))continue;
     const oi=Math.round(oy)*HW+Math.round(ox);if(old.h[oi]>=190)continue;                 /* 0.6초 전엔 어두웠어야 */
+    /* 덩어리 '모든 곳'이 0.6초 전엔 확실히 어두웠는지 (가운데 한 점만 보면 속음) */
+    {let lit=0,n=0,gain=0;const st_=Math.max(1,Math.floor(b.px.length/60));for(let k=0;k<b.px.length;k+=st_){const j=b.px[k],X=Math.round(j%HW-d[0]),Y=Math.round(((j/HW)|0)-d[1]);if(X<0||Y<0||X>=HW||Y>=HH)continue;n++;const ov=old.h[Y*HW+X];if(ov>=200)lit++;gain+=h[j]-ov}
+     if(!n||lit/n>.2||gain/n<70)continue}
     if(old.B.list.some(q=>near(q,ox,oy)))continue;
     if(!prev.B.list.some(q=>near(q,b.cx-dp[0],b.cy-dp[1])))continue;                     /* 두 번 연속 보여야 */
     fresh.push(b)}
@@ -311,18 +377,36 @@ function senseLamps(h,B,used){
   }
 }
 /* AI가 찾은 모니터 영역에서 누른 곳의 모니터 하나 (모양 = 테두리) */
+/* AI가 모니터를 못 잡을 때(303 모니터는 검은 화면이라 '책상'으로 보곤 함): 누른 곳의 어두운 사각형을 모니터로 */
+const [dm,dx_]=mk();
+function darkAt(x,y){
+  dm.width=HW;dm.height=HH;const L=lum(dm,dx_,HW,HH),N=HW*HH;let si=-1,best=1e9;
+  for(let r=0;r<=5;r++)for(let yy=y-r;yy<=y+r;yy++)for(let xx=x-r;xx<=x+r;xx++){if(xx<0||yy<0||xx>=HW||yy>=HH)continue;const v_=L[yy*HW+xx];if(v_<best){best=v_;si=yy*HW+xx}}
+  if(si<0||best>85)return null;
+  const th=Math.min(95,best+38),lab=new Int32Array(N).fill(-1),px=[],st=[si];lab[si]=0;
+  while(st.length){const j=st.pop();px.push(j);if(px.length>N*.15)return null;const x_=j%HW;for(const k of [x_>0?j-1:-1,x_<HW-1?j+1:-1,j-HW,j+HW])if(k>=0&&k<N&&lab[k]<0&&L[k]<=th){lab[k]=0;st.push(k)}}
+  if(px.length<N*.0012)return null;
+  let x0=1e9,y0=1e9,x1=-1,y1=-1;for(const j of px){const a=j%HW,b=(j/HW)|0;if(a<x0)x0=a;if(a>x1)x1=a;if(b<y0)y0=b;if(b>y1)y1=b}
+  const bw=x1-x0+1,bh=y1-y0+1,fillR=px.length/(bw*bh),asp=bw/bh;
+  if(fillR<.45||asp<.6||asp>3.5)return null;                 /* 화면처럼 꽉 찬 가로 사각형만 */
+  /* AI가 벽·천장으로 본 곳(칠판·창문·블라인드)은 모니터가 아님 */
+  if(segFresh()){const d=hiD(T,seg.T);let w=0,n=0;for(let k=0;k<px.length;k+=3){const j=px[k],ax_=Math.floor((j%HW-d[0])/HW*AW),ay_=Math.floor((((j/HW)|0)-d[1])/HH*AH);if(ax_<0||ay_<0||ax_>=AW||ay_>=AH)continue;n++;const L_=seg.lab[ay_*AW+ax_];if(L_===1||L_===2)w++}
+    if(n&&w/n>.4)return null}
+  return px}
 function monitorAt(x,y){
-  if(!segFresh()||!seg.mon)return null;const d=hiD(T,seg.T),M=seg.mon,N=HW*HH;
-  let sx=Math.round(x-d[0]),sy=Math.round(y-d[1]),si=-1;
-  for(let r=0;r<=4&&si<0;r++)for(let yy=sy-r;yy<=sy+r&&si<0;yy++)for(let xx=sx-r;xx<=sx+r;xx++){if(xx<0||yy<0||xx>=HW||yy>=HH)continue;if(M[yy*HW+xx]){si=yy*HW+xx;break}}
-  if(si<0)return null;
-  const lab=new Int32Array(N).fill(-1),px=[],st=[si];lab[si]=0;
-  while(st.length){const j=st.pop();px.push(j);if(px.length>N*.25)return null;const x_=j%HW;for(const k of [x_>0?j-1:-1,x_<HW-1?j+1:-1,j-HW,j+HW])if(k>=0&&k<N&&lab[k]<0&&M[k]){lab[k]=0;st.push(k)}}
-  if(px.length<12)return null;
-  /* 현재 화면 위치로 옮기기 */
-  const dx=Math.round(d[0]),dy=Math.round(d[1]),cur=[],lab2=new Int32Array(N).fill(-1);
-  for(const j of px){const xx=j%HW+dx,yy=((j/HW)|0)+dy;if(xx<0||yy<0||xx>=HW||yy>=HH)continue;const k=yy*HW+xx;cur.push(k);lab2[k]=0}
-  if(cur.length<12)return null;let cx=0,cy=0;cur.forEach(j=>{cx+=j%HW;cy+=(j/HW)|0});
+  const N=HW*HH;let cur=null;
+  /* 1) AI가 모니터로 본 영역 */
+  if(segFresh()&&seg.mon){const d=hiD(T,seg.T),M=seg.mon;
+    let sx=Math.round(x-d[0]),sy=Math.round(y-d[1]),si=-1;
+    for(let r=0;r<=4&&si<0;r++)for(let yy=sy-r;yy<=sy+r&&si<0;yy++)for(let xx=sx-r;xx<=sx+r;xx++){if(xx<0||yy<0||xx>=HW||yy>=HH)continue;if(M[yy*HW+xx]){si=yy*HW+xx;break}}
+    if(si>=0){const lab=new Int32Array(N).fill(-1),px=[],st=[si];lab[si]=0;let big=false;
+      while(st.length){const j=st.pop();px.push(j);if(px.length>N*.25){big=true;break}const x_=j%HW;for(const k of [x_>0?j-1:-1,x_<HW-1?j+1:-1,j-HW,j+HW])if(k>=0&&k<N&&lab[k]<0&&M[k]){lab[k]=0;st.push(k)}}
+      if(!big&&px.length>=12){const dx=Math.round(d[0]),dy=Math.round(d[1]);cur=[];
+        for(const j of px){const xx=j%HW+dx,yy=((j/HW)|0)+dy;if(xx<0||yy<0||xx>=HW||yy>=HH)continue;cur.push(yy*HW+xx)}}}}
+  /* 2) 못 찾으면: 누른 곳의 어두운 사각형(꺼진 모니터 화면) */
+  if(!cur||cur.length<12)cur=darkAt(Math.round(x),Math.round(y));
+  if(!cur||cur.length<12)return null;
+  const lab2=new Int32Array(N).fill(-1);cur.forEach(k=>lab2[k]=0);let cx=0,cy=0;cur.forEach(j=>{cx+=j%HW;cy+=(j/HW)|0});
   /* 구멍·들쭉날쭉 없이 깔끔한 테두리: 볼록 껍질(모니터는 사각형이니까) */
   const P=cur.map(j=>[j%HW,(j/HW)|0]).sort((a,b)=>a[0]-b[0]||a[1]-b[1]),cr=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]),lo=[],up=[];
   for(const p of P){while(lo.length>=2&&cr(lo[lo.length-2],lo[lo.length-1],p)<=0)lo.pop();lo.push(p)}
@@ -348,12 +432,14 @@ function tapLamp(ev){
     if(ev.longPress){lamps=lamps.filter(q=>q!==l);if(l.e)l.e.dead=performance.now();toast(l.kind==="mon"?"모니터 등록을 지웠어요":"전등 등록을 지웠어요");$("#clr").hidden=!lamps.length;setState(lamps.length?lampMsg():"켜져 있는 전등을 화면에서 눌러 등록하세요");return}
     if(l.on&&!l.lost){if(l.e)l.e.dead=performance.now()-750;l.e=null;lampFireReg(l,h);toast("⚡ 벽 속 전류가 다시 흘러요");return}
     toast("이 전등은 지금 꺼져 있어요 · 스위치를 켜 보세요");return}}
-  const mb=monitorAt(x,y);
+  /* 누른 곳 바로 근처가 밝으면 전등 먼저, 아니면 모니터 먼저 */
+  let pk=0;for(let yy=y-3;yy<=y+3;yy++)for(let xx=x-3;xx<=x+3;xx++){if(xx<0||yy<0||xx>=HW||yy>=HH)continue;pk=Math.max(pk,h[yy*HW+xx])}
+  const mb=pk>=215?null:monitorAt(x,y);
   if(mb){const l={kind:"mon",on:true,onN:0,offN:0,e:null,a0:mb.a,capped:true,lost:false,lockAt:performance.now()};setLampShape(l,mb);setPatch(l,h);
     lamps.push(l);$("#clr").hidden=false;lampFireReg(l,h);cool=Date.now()+800;
     toast("모니터 등록 · 바닥 콘센트에서 전류가 올라와요");setState(lampMsg());return}
   const b=floodAt(h,x,y);
-  if(!b){toast(segFresh()&&seg.mon?"켜져 있는 전등이나 모니터를 눌러 주세요":"켜져 있는 전등을 눌러 주세요");return}
+  if(!b){toast("켜져 있는 전등이나 꺼진 모니터 화면을 눌러 주세요");return}
   const l={on:false,onN:0,offN:0,e:null,a0:b.a,capped:b.capped,lost:false,lockAt:performance.now()};setLampShape(l,b);l.ref=Math.max(25,lampStat(l,h).c);
   fx.filter(e=>!e.dead&&!e.lamp).forEach(e=>e.dead=performance.now());   /* 자동 감지로 그린 선은 정리 */
   lamps.push(l);$("#clr").hidden=false;lampFireReg(l,h);cool=Date.now()+800;
@@ -381,6 +467,7 @@ function matchLamp(l,h,R,st){st=st||1;
 }
 function applyCorr(l,err){const cx_=err[0]*TW/HW,cy_=err[1]*TH/HH;l.T[0]-=cx_;l.T[1]-=cy_;if(l.e&&!l.e.dead){l.e.T0[0]-=cx_;l.e.T0[1]-=cy_}}
 function lockLamps(){
+  if(slowMode&&(lockN++&1))return;
   if(params.has("nolock")||v.readyState<2||!lamps.some(l=>l.on&&!l.lost&&l.sPx))return;
   let bx0=1e9,by0=1e9,bx1=-1e9,by1=-1e9;for(const l of lamps){if(!l.on||l.lost||!l.sPx)continue;const d=hiD(T,l.T);bx0=Math.min(bx0,l.bb[0]+d[0]);by0=Math.min(by0,l.bb[1]+d[1]);bx1=Math.max(bx1,l.bb[2]+d[0]);by1=Math.max(by1,l.bb[3]+d[1])}
   const h=Hroi(bx0-20,by0-20,bx1+21,by1+21),now=performance.now();if(!h)return;
@@ -391,6 +478,7 @@ function lockLamps(){
     /* 움직이는 중에 놓치면 '꺼짐'이 아니라 '놓침' → 조용히 선 숨기고 멈추면 다시 찾기 */
     if(moving()&&now-l.lockAt>300){l.lost=true;l.lostAt=now;if(l.e){l.e.dead=now;l.e=null}}}
 }
+window.__monCands=()=>{const out=[];for(let y=Math.floor(HH*.35);y<HH*.9;y+=6)for(let x=6;x<HW-6;x+=6){const m=monitorAt(x,y);if(m){const s_=N2S((m.cx+.5)/HW,(m.cy+.5)/HH);out.push([Math.round(s_[0]/dpr),Math.round(s_[1]/dpr),m.a])}}return out};
 window.__T=()=>T.map(x=>+x.toFixed(1));
 window.__lampErr=()=>{const h=H();return lamps.filter(l=>l.on&&l.sPx).map(l=>{const m=matchLamp(l,h,25);return +Math.hypot(...m.err).toFixed(1)})};
 $("#clr").onclick=()=>{lamps.forEach(l=>{if(l.e)l.e.dead=performance.now()});lamps=[];$("#clr").hidden=true;setState("켜져 있는 전등을 화면에서 눌러 등록하세요");toast("등록을 모두 지웠어요")};
@@ -403,11 +491,10 @@ window.__brightest=()=>{const h=H(),B=blobsOf(h);const L=B.list.map(b=>{const s=
 let seg=null,aiBusy=false;
 function startAI(){
   if(params.has("mockai")){window.AI={ready:true,run:async()=>mockSeg()}}
-  else if(window.loadAI)window.loadAI();
   const t=setInterval(()=>{
-    if(window.AI.ready){$("#ai").textContent="AI 벽·천장 인식 켜짐";$("#ai").classList.add("ok");clearInterval(t);aiTick();setInterval(aiTick,window.AI.worker?2000:6000)}
+    if(window.AI.ready){$("#ai").textContent="AI 켜짐 · 벽을 찾는 중"+(window.AI.dev==="webgpu"?" (GPU)":"");$("#ai").classList.add("ok");clearInterval(t);aiTick();setInterval(aiTick,window.AI.worker?2000:6000)}
     else if(window.AI.err){$("#ai").textContent="AI 없이 동작 중";clearInterval(t)}
-    else $("#ai").textContent="AI 불러오는 중…";
+    else $("#ai").textContent="AI 불러오는 중"+(window.AI.progress!=null?" "+window.AI.progress+"%":"…");
   },500);
 }
 async function aiTick(){
@@ -423,6 +510,8 @@ async function aiTick(){
     const edge=boundary(lab),lines=fitCorner(edge);
     const fresh=!seg||Date.now()-seg.at>8000;
     seg={lab,mon,T:T0,at:Date.now(),edge:lines?lines.edge:edge,segs:lines?lines.segs:null,scan:fresh?performance.now():(seg.scan||0),mesh:null};
+    {let w=0,m_=0;for(let k=0;k<lab.length;k++)if(lab[k]===1)w++;for(let k=0;k<mon.length;k++)if(mon[k])m_++;const ok=w>lab.length*.05;
+      $("#ai").textContent=(ok?"AI · 벽 인식됨":"AI · 벽이 보이게 비춰 주세요")+(m_>mon.length*.003?" · 모니터 보임":"");$("#ai").classList.toggle("ok",ok)}
   }catch(e){}
   aiBusy=false;
 }
@@ -469,10 +558,10 @@ function routeAI(entryS){
   const cols=[];for(let x=0;x<AW;x++)if(b[x]!==null&&vis(x))cols.push(x);
   if(cols.length<AW*.12)return null;
   const left=ex<AW/2,side=cols.filter(x=>left?x<ex:x>ex);
-  const pool=side.length?side:cols,want=left?Math.max(4,ex-AW*.25):Math.min(AW-5,ex+AW*.25);
+  const pool=side.length?side:cols,want=Math.max(AW*.16,Math.min(AW*.84,left?ex-AW*.25:ex+AW*.25));
   /* 벽면이 아래로 길게 이어진 기둥을 고름 (창문·문 위로 끊기지 않게) */
   const runOf=x=>{let y=Math.round(b[x]);while(y+1<AH&&lab[(y+1)*AW+x]===1)y++;return y-Math.round(b[x])};
-  let xs=pool[0],sc=-1e9;for(const x of pool){const v_=runOf(x)*1.0-Math.abs(x-want)*.6;if(v_>sc){sc=v_;xs=x}}
+  let xs=pool[0],sc=-1e9;for(const x of pool){const edgeP=(x<AW*.1||x>AW*.9)?12:0,v_=runOf(x)*1.0-Math.abs(x-want)*.6-edgeP;if(v_>sc){sc=v_;xs=x}}
   let yb=Math.round(b[xs]);while(yb+1<AH&&lab[(yb+1)*AW+xs]===1)yb++;
   const pts=[[xs+.5,Math.min(AH+6,yb+1+(yb>=AH-2?6:0))]];
   for(let y=yb;y>b[xs];y-=2)pts.push([xs+.5,y]);
@@ -522,7 +611,7 @@ function reanchor(e,bs,lab){
   build(e,[].concat(...bs.map(b=>edgeOf(b,lab))).concat(e.extra||[]));
   let L=0;e.segL=[0];for(let i=1;i<e.p.length;i++){L+=Math.hypot(e.p[i][0]-e.p[i-1][0],e.p[i][1]-e.p[i-1][1]);e.segL.push(L)}e.L=L||keep;
 }
-let tt;function toast(s){const e=$("#toast");e.textContent=s;e.classList.add("show");clearTimeout(tt);tt=setTimeout(()=>e.classList.remove("show"),2200)}
+let tt;function toast(s){try{if(navigator.vibrate){if(/스위치 ON|다시 흘러/.test(s))navigator.vibrate([25,40,60]);else if(/스위치 OFF/.test(s))navigator.vibrate(60)}}catch(e){}const e=$("#toast");e.textContent=s;e.classList.add("show");clearTimeout(tt);tt=setTimeout(()=>e.classList.remove("show"),2200)}
 
 const CLIMB=1.4,FILL=.8;
 function loop(now){
@@ -538,10 +627,23 @@ function loop(now){
     /* 벽과 천장이 만나는 모서리 */
     g.setLineDash([6*dpr,8*dpr]);g.strokeStyle="rgba(255,255,255,.7)";g.lineWidth=1.6*dpr;g.beginPath();let on_=false;
     seg.edge.forEach((y,x)=>{if(y===null){on_=false;return}const s=N2S((x+.5)/AW,y/AH);on_?g.lineTo(...s):g.moveTo(...s);on_=true});g.stroke();g.setLineDash([]);g.restore()}
+  /* 등록된 전등/모니터 이름표 */
+  {let nl=0,nm=0;const fs=11*dpr;g.font=`700 ${fs}px "Noto Sans KR",sans-serif`;g.textBaseline="middle";
+   for(const l of lamps){const mon=l.kind==="mon";mon?nm++:nl++;if(l.lost||!l.edge||!l.edge.length)continue;
+    let tp=l.edge[0];for(const p of l.edge)if(p[1]<tp[1])tp=p;const d=shiftBy([T[0]-l.T[0],T[1]-l.T[1]]),p=N2S((tp[0]+.5)/HW,(tp[1]+.5)/HH),x=p[0]+d[0],y=p[1]+d[1]-16*dpr;
+    const txt=mon?`모니터 ${nm}`:`전등 ${nl} · ${l.on?"켜짐":"꺼짐"}`,w=g.measureText(txt).width+16*dpr,hh=fs+10*dpr;
+    g.fillStyle=l.on?"rgba(200,16,46,.85)":"rgba(20,20,20,.7)";g.beginPath();g.roundRect?g.roundRect(x-w/2,y-hh/2,w,hh,hh/2):g.rect(x-w/2,y-hh/2,w,hh);g.fill();
+    g.fillStyle="#fff";g.textAlign="center";g.fillText(txt,x,y);g.textAlign="left"}}
   for(const l of lamps){if(l.on||l.lost)continue;const d=shiftBy([T[0]-l.T[0],T[1]-l.T[1]]);g.fillStyle="rgba(255,255,255,.55)";
     l.edge.forEach(([x,y],k)=>{if(k%3)return;const s=N2S((x+.5)/HW,(y+.5)/HH);g.fillRect(s[0]+d[0]-dpr,s[1]+d[1]-dpr,2*dpr,2*dpr)})}
   fx=fx.filter(e=>!(e.dead&&now-e.dead>900));
   /* 누른 자리 퍼지는 원 */
+  if(hint&&!lamps.length&&!moving()){const d=shiftBy([T[0]-hint.T[0],T[1]-hint.T[1]]),p=N2S((hint.x+.5)/HW,(hint.y+.5)/HH),x=p[0]+d[0],y=p[1]+d[1],k=(now%1400)/1400;
+    g.strokeStyle=`rgba(255,255,255,${.9-k*.9})`;g.lineWidth=2.5*dpr;g.beginPath();g.arc(x,y,(16+34*k)*dpr,0,7);g.stroke();
+    g.fillStyle="rgba(255,31,61,.95)";g.beginPath();g.arc(x,y,7*dpr,0,7);g.fill();
+    const tx_="여기를 톡",fs=14*dpr;g.font=`700 ${fs}px "Noto Sans KR",sans-serif`;const tw=g.measureText(tx_).width,bx=x-tw/2-10*dpr,by=y-52*dpr;
+    g.fillStyle="rgba(0,0,0,.65)";g.beginPath();g.roundRect?g.roundRect(bx,by,tw+20*dpr,fs+14*dpr,10*dpr):g.rect(bx,by,tw+20*dpr,fs+14*dpr);g.fill();
+    g.fillStyle="#fff";g.textBaseline="top";g.fillText(tx_,bx+10*dpr,by+6*dpr)}
   ripples=ripples.filter(r=>now-r.t<900);for(const r of ripples){const k=(now-r.t)/900;
     g.strokeStyle=`rgba(255,40,70,${(1-k)*.9})`;g.lineWidth=3*dpr*(1-k)+1;g.beginPath();g.arc(r.x,r.y,(10+70*k)*dpr,0,7);g.stroke();
     if(k<.5){g.strokeStyle=`rgba(255,255,255,${(1-k*2)*.8})`;g.beginPath();g.arc(r.x,r.y,(6+30*k)*dpr,0,7);g.stroke()}}
@@ -572,6 +674,18 @@ function loop(now){
       g.beginPath();e.links.forEach(([i,j])=>{if(on(i)&&on(j)){g.moveTo(...e.px[i]);g.lineTo(...e.px[j])}});
       g.strokeStyle=`rgba(255,31,61,${pulse})`;g.shadowColor="#ff1f3d";g.shadowBlur=16*dpr;g.lineWidth=5*dpr;g.stroke();
       g.shadowBlur=0;g.strokeStyle="#ffe6e9";g.lineWidth=1.4*dpr;g.stroke()}
+    /* 전류 알갱이: 선을 따라 계속 흘러가는 빛 */
+    if(grow>=1&&!e.dead&&e.L>0){const at=dd=>{for(let i=1;i<e.p.length;i++)if(e.segL[i]>=dd){const t=(dd-e.segL[i-1])/Math.max(1e-6,e.segL[i]-e.segL[i-1]);return[e.p[i-1][0]+(e.p[i][0]-e.p[i-1][0])*t,e.p[i-1][1]+(e.p[i][1]-e.p[i-1][1])*t]}return e.p[e.p.length-1]};
+      const sp=700*dpr;g.fillStyle="#fff";g.shadowColor="#ff1f3d";g.shadowBlur=14*dpr;
+      for(let k=0;k<2;k++){const d0=((now/1000*sp)+k*e.L/2)%e.L;for(let j=0;j<6;j++){const q=at(Math.max(0,d0-j*7*dpr));g.globalAlpha=(e.dead?.0:1)*(1-j/6);g.beginPath();g.arc(q[0],q[1],(3.6-j*.45)*dpr,0,7);g.fill()}}
+      g.globalAlpha=1;g.shadowBlur=0}
+    /* 도착하는 순간 번쩍 */
+    if(age>=CLIMB&&age<CLIMB+.6&&!e.dead){const k=(age-CLIMB)/.6,q=e.p[e.p.length-1];g.strokeStyle=`rgba(255,255,255,${1-k})`;g.lineWidth=3*dpr*(1-k)+1;
+      g.beginPath();g.arc(q[0],q[1],(8+70*k)*dpr,0,7);g.stroke();g.fillStyle=`rgba(255,60,90,${.5*(1-k)})`;g.beginPath();g.arc(q[0],q[1],(10+30*k)*dpr,0,7);g.fill()}
+    /* 전등 테두리에서 튀는 작은 스파크 */
+    if(fill>=1&&!e.dead&&e.px.length&&Math.random()<.35){const n=1+(Math.random()*2|0);g.strokeStyle="#fff";g.shadowColor="#ff1f3d";g.shadowBlur=10*dpr;g.lineWidth=1.3*dpr;
+      for(let k=0;k<n;k++){const p=e.px[Math.random()*e.px.length|0];let x=p[0],y=p[1],an=Math.random()*6.28;g.beginPath();g.moveTo(x,y);
+        for(let j=0;j<3;j++){an+=(Math.random()-.5)*1.6;x+=Math.cos(an)*6*dpr;y+=Math.sin(an)*6*dpr;g.lineTo(x,y)}g.stroke()}g.shadowBlur=0}
     g.restore();
   }
   g.globalAlpha=1;requestAnimationFrame(loop);
