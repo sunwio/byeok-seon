@@ -92,7 +92,7 @@ const $=s=>document.querySelector(s),v=$("#v"),c=$("#c"),g=c.getContext("2d");
 const GW=48,HW=200,TW=128,AW=64;let GH=36,HH=120,TH=96,AH=48;
 const mk=()=>{const k=document.createElement("canvas");return[k,k.getContext("2d",{willReadFrequently:true})]};
 const [sm,sx]=mk(),[hm,hx]=mk(),[tc,tx]=mk(),[am,ax]=mk();
-let soundOn=true,ac=null,hist=[],cool=0,fx=[],dpr=Math.min(2,devicePixelRatio||1),showAI=true;
+let ripples=[],soundOn=true,ac=null,hist=[],cool=0,fx=[],dpr=Math.min(2,devicePixelRatio||1),showAI=true;
 const params=new URLSearchParams(location.search);
 
 function size(){c.width=innerWidth*dpr;c.height=innerHeight*dpr}
@@ -228,7 +228,7 @@ function sense(){
   if(fresh.length){const edge=[].concat(...fresh.map(b=>edgeOf(b,B.lab)));fire(edge,fresh);cool=Date.now()+1200;bHist=[cur]}
 }
 /* ── 전등 등록: 켜진 전등을 화면에서 누르면 그 전등만 지켜본다 ── */
-let lamps=[],quietFire=false,hRing=[];
+let lamps=[],quietFire=false,preFire=0,hRing=[];
 /* 같은 스위치로 '방금 함께 켜진' 다른 띠들도 찾기 (303은 스위치 하나에 여러 줄이 같이 켜짐) */
 function zoneEdges(l,h){
   const now=performance.now(),old=hRing.find(x=>now-x.t>=600&&now-x.t<=1500);if(!old)return[];
@@ -270,6 +270,7 @@ function lampStat(l,h){const d=hiD(T,l.T),dx=Math.round(d[0]),dy=Math.round(d[1]
   const avg=arr=>{let s=0,n=0;for(const j of arr){const x=j%HW+dx,y=((j/HW)|0)+dy;if(x<0||y<0||x>=HW||y>=HH)continue;s+=h[y*HW+x];n++}return n?[s/n,n/arr.length]:[0,0]};
   const [m,fm]=avg(l.px),[r]=avg(l.ring);return{c:m-r,vis:fm}}
 function setLampShape(l,b){l.px=b.px;l.ring=ringOf(b);{let a0=1e9,b0=1e9,a1=-1,b1=-1;for(const j of l.ring){const x=j%HW,y=(j/HW)|0;if(x<a0)a0=x;if(x>a1)a1=x;if(y<b0)b0=y;if(y>b1)b1=y}l.bb=[a0,b0,a1,b1]}l.sPx=sampleOf(l.px,220);l.sRing=sampleOf(l.ring,220);l.edge=b.hullEdge||edgeOf(b,b.lab);l.cx=b.cx;l.cy=b.cy;l.a=b.a;l.T=T.slice()}
+function lampFireReg(l,h){preFire=1.0;try{lampFire(l,h)}finally{preFire=0}}
 function lampFire(l,h,quiet){
   const d=hiD(T,l.T),b=floodAt(h,Math.round(l.cx+d[0]),Math.round(l.cy+d[1]));
   if(!l.capped&&b&&b.a>l.a0*.5&&b.a<l.a0*1.8)setLampShape(l,b);
@@ -341,21 +342,27 @@ function matchPatch(l,h,R){const d=hiD(T,l.T),bx=Math.round(d[0]),by=Math.round(
 function tapLamp(ev){
   if(v.readyState<2)return;
   const n=S2N(ev.clientX*dpr,ev.clientY*dpr),x=Math.round(n[0]*HW),y=Math.round(n[1]*HH),h=H();
-  /* 이미 등록된 전등을 누르면 등록 해제 */
+  ripples.push({x:ev.clientX*dpr,y:ev.clientY*dpr,t:performance.now()});
+  /* 이미 등록된 전등/모니터를 누르면: 켜져 있으면 전류를 다시 흘려 보여주고, 꺼져 있으면 안내. 길게 누르면 등록 해제 */
   for(const l of lamps){const d=hiD(T,l.T);if(Math.hypot(l.cx+d[0]-x,l.cy+d[1]-y)<Math.max(8,Math.sqrt(l.a)*.8)){
-    lamps=lamps.filter(q=>q!==l);if(l.e)l.e.dead=performance.now();toast(l.kind==="mon"?"모니터 등록을 지웠어요":"전등 등록을 지웠어요");$("#clr").hidden=!lamps.length;setState(lamps.length?lampMsg():"켜져 있는 전등을 화면에서 눌러 등록하세요");return}}
+    if(ev.longPress){lamps=lamps.filter(q=>q!==l);if(l.e)l.e.dead=performance.now();toast(l.kind==="mon"?"모니터 등록을 지웠어요":"전등 등록을 지웠어요");$("#clr").hidden=!lamps.length;setState(lamps.length?lampMsg():"켜져 있는 전등을 화면에서 눌러 등록하세요");return}
+    if(l.on&&!l.lost){if(l.e)l.e.dead=performance.now()-750;l.e=null;lampFireReg(l,h);toast("⚡ 벽 속 전류가 다시 흘러요");return}
+    toast("이 전등은 지금 꺼져 있어요 · 스위치를 켜 보세요");return}}
   const mb=monitorAt(x,y);
   if(mb){const l={kind:"mon",on:true,onN:0,offN:0,e:null,a0:mb.a,capped:true,lost:false,lockAt:performance.now()};setLampShape(l,mb);setPatch(l,h);
-    lamps.push(l);$("#clr").hidden=false;lampFire(l,h);cool=Date.now()+800;
+    lamps.push(l);$("#clr").hidden=false;lampFireReg(l,h);cool=Date.now()+800;
     toast("모니터 등록 · 바닥 콘센트에서 전류가 올라와요");setState(lampMsg());return}
   const b=floodAt(h,x,y);
   if(!b){toast(segFresh()&&seg.mon?"켜져 있는 전등이나 모니터를 눌러 주세요":"켜져 있는 전등을 눌러 주세요");return}
   const l={on:false,onN:0,offN:0,e:null,a0:b.a,capped:b.capped,lost:false,lockAt:performance.now()};setLampShape(l,b);l.ref=Math.max(25,lampStat(l,h).c);
   fx.filter(e=>!e.dead&&!e.lamp).forEach(e=>e.dead=performance.now());   /* 자동 감지로 그린 선은 정리 */
-  lamps.push(l);$("#clr").hidden=false;lampFire(l,h);cool=Date.now()+800;
+  lamps.push(l);$("#clr").hidden=false;lampFireReg(l,h);cool=Date.now()+800;
   toast(`전등 ${lamps.length} 등록 · 이제 스위치를 끄고 켜 보세요`);setState(lampMsg());
 }
-c.addEventListener("pointerdown",tapLamp);
+let lpT=null,lpE=null;
+c.addEventListener("pointerdown",ev=>{lpE={clientX:ev.clientX,clientY:ev.clientY};clearTimeout(lpT);lpT=setTimeout(()=>{if(lpE){tapLamp({...lpE,longPress:true});lpE=null}},650)});
+c.addEventListener("pointerup",()=>{clearTimeout(lpT);if(lpE){tapLamp(lpE);lpE=null}});
+c.addEventListener("pointercancel",()=>{clearTimeout(lpT);lpE=null});
 /* ── 전등 붙잡기: 켜진 전등 모양을 매 순간 화면에서 직접 찾아 위치 보정 (흔들어도 안 어긋나게) ── */
 const sub_=(a,b,c_)=>{const d=a-2*b+c_;return d<0?Math.max(-.5,Math.min(.5,(a-c_)/(2*d))):0};
 function sampleOf(arr,n){if(arr.length<=n)return arr;const k=arr.length/n,o=[];for(let i=0;i<n;i++)o.push(arr[Math.floor(i*k)]);return o}
@@ -501,10 +508,10 @@ function fire(edge,blob,lamp,extra){
   let cx=0;px.forEach(p=>cx+=p[0]);cx/=px.length;
   const mon=lamp&&lamp.kind==="mon",left=cx<W/2,ei=px.reduce((b,p,i)=>(mon?p[1]>px[b][1]:(left?p[0]<px[b][0]:p[0]>px[b][0]))?i:b,0),entry=px[ei];
   const r=mon?routeFloor(entry):((segFresh()&&routeAI(entry))||routeBasic(entry));
-  const e={p:r.pts,T0:T.slice(),bT:T.slice(),bcs:blob?blob.map(b=>[b.cx,b.cy]):[],miss:0,t0:performance.now(),dead:0,demo:!blob&&!lamp,lamp,extra:extra||[],xT:T.slice()};
+  const e={pre:preFire,p:r.pts,T0:T.slice(),bT:T.slice(),bcs:blob?blob.map(b=>[b.cx,b.cy]):[],miss:0,t0:performance.now(),dead:0,demo:!blob&&!lamp,lamp,extra:extra||[],xT:T.slice()};
   build(e,edge.concat(e.extra));let L=0;e.segL=[0];for(let i=1;i<e.p.length;i++){L+=Math.hypot(e.p[i][0]-e.p[i-1][0],e.p[i][1]-e.p[i-1][1]);e.segL.push(L)}e.L=L;
   fx.push(e);if(fx.length>6)fx[0].dead=fx[0].dead||performance.now();
-  if(!quietFire&&!lamp){zap();toast(r.corner?"⚡ 스위치 ON · 벽을 타고 천장 모서리를 따라":"⚡ 스위치 ON · 벽 속 전류가 이 조명으로")}else if(!quietFire)zap();
+  if(preFire){tick(preFire);setTimeout(zap,preFire*1000)}else if(!quietFire&&!lamp){zap();toast(r.corner?"⚡ 스위치 ON · 벽을 타고 천장 모서리를 따라":"⚡ 스위치 ON · 벽 속 전류가 이 조명으로")}else if(!quietFire)zap();
   setState("켜진 조명까지 벽 속 배선이 이어졌어요");return e;
 }
 /* 조명을 다시 찾으면 그 자리에 딱 붙이기 (흔들려도 조명 위에 고정) */
@@ -534,8 +541,20 @@ function loop(now){
   for(const l of lamps){if(l.on||l.lost)continue;const d=shiftBy([T[0]-l.T[0],T[1]-l.T[1]]);g.fillStyle="rgba(255,255,255,.55)";
     l.edge.forEach(([x,y],k)=>{if(k%3)return;const s=N2S((x+.5)/HW,(y+.5)/HH);g.fillRect(s[0]+d[0]-dpr,s[1]+d[1]-dpr,2*dpr,2*dpr)})}
   fx=fx.filter(e=>!(e.dead&&now-e.dead>900));
+  /* 누른 자리 퍼지는 원 */
+  ripples=ripples.filter(r=>now-r.t<900);for(const r of ripples){const k=(now-r.t)/900;
+    g.strokeStyle=`rgba(255,40,70,${(1-k)*.9})`;g.lineWidth=3*dpr*(1-k)+1;g.beginPath();g.arc(r.x,r.y,(10+70*k)*dpr,0,7);g.stroke();
+    if(k<.5){g.strokeStyle=`rgba(255,255,255,${(1-k*2)*.8})`;g.beginPath();g.arc(r.x,r.y,(6+30*k)*dpr,0,7);g.stroke()}}
   for(const e of fx){
-    const age=(now-e.t0)/1000,grow=Math.min(1,age/CLIMB),fill=Math.min(1,Math.max(0,(age-CLIMB)/FILL));
+    /* 등록 순간: 전등 테두리가 형광등 켜지듯 빨갛게 깜빡깜빡 '점등' → 그다음 벽을 타고 전류 */
+    const pre=e.pre||0,a0=(now-e.t0)/1000;
+    if(a0<pre&&!e.dead){g.save();const sh=shiftBy([T[0]-e.T0[0],T[1]-e.T0[1]]);g.translate(sh[0],sh[1]);
+      const p=a0/pre,blink=[[0,.07],[.14,.2],[.3,.42],[.52,.6],[.7,1]].some(([a,b])=>p>=a&&p<b),glow=p>.7?1:.85;
+      if(blink){g.beginPath();e.links.forEach(([i,j])=>{g.moveTo(...e.px[i]);g.lineTo(...e.px[j])});
+        g.strokeStyle=`rgba(255,31,61,${glow})`;g.shadowColor="#ff1f3d";g.shadowBlur=(p>.7?26:14)*dpr;g.lineWidth=(p>.7?6:4)*dpr;g.stroke();
+        g.shadowBlur=0;g.strokeStyle="#fff";g.lineWidth=1.4*dpr;g.stroke()}
+      g.restore();continue}
+    const age=a0-pre,grow=Math.min(1,age/CLIMB),fill=Math.min(1,Math.max(0,(age-CLIMB)/FILL));
     g.save();const sh=shiftBy([T[0]-e.T0[0],T[1]-e.T0[1]]);g.translate(sh[0],sh[1]);
     g.globalAlpha=e.dead?Math.max(0,1-(now-e.dead)/900):1;
     const len=e.L*(grow<1?(1-Math.pow(1-grow,2)):1);
@@ -558,6 +577,10 @@ function loop(now){
   g.globalAlpha=1;requestAnimationFrame(loop);
 }
 
+/* 깜빡일 때 '틱틱' 릴레이 소리 */
+function tick(pre){if(!soundOn||!ac)return;try{[0,.14,.3,.52,.7].forEach(t_=>{const t=ac.currentTime+t_*pre,o=ac.createOscillator(),gn=ac.createGain();o.type="square";o.frequency.value=1800;
+  gn.gain.setValueAtTime(.12,t);gn.gain.exponentialRampToValueAtTime(.001,t+.03);o.connect(gn).connect(ac.destination);o.start(t);o.stop(t+.04)})}catch(e){}
+  try{navigator.vibrate&&navigator.vibrate([20,40,20,60,40])}catch(e){}}
 function zap(){if(!soundOn||!ac)return;try{const t=ac.currentTime,o=ac.createGain();o.gain.setValueAtTime(0,t);o.gain.linearRampToValueAtTime(.25,t+.08);o.gain.exponentialRampToValueAtTime(.001,t+2.2);o.connect(ac.destination);
   [[60,1],[120,.5],[180,.25],[240,.12]].forEach(([f,a])=>{const x=ac.createOscillator(),y=ac.createGain();x.type="sawtooth";x.frequency.value=f;y.gain.value=a*.25;x.connect(y).connect(o);x.start(t);x.stop(t+2.3)});
   const n=ac.createBufferSource(),b=ac.createBuffer(1,ac.sampleRate*.25,ac.sampleRate),d=b.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/d.length,3)*(Math.random()<.3?1:.2);
