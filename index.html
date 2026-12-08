@@ -244,6 +244,9 @@ let stateTxt="";
 function setState(t){if(t!==stateTxt){stateTxt=t;$("#st").textContent=t}}
 /* 조명 = 화면에서 하얗게 꽉 찬(포화된) 덩어리. 덩어리 단위로 찾아서 추적 */
 let bHist=[];
+/* AI가 본 천장(또는 천장 바로 옆)인지: 자동 감지·힌트는 천장 조명에만 */
+function onCeil(hx_,hy_){if(!segFresh())return true;const d=hiD(T,seg.T),ax_=Math.floor((hx_-d[0])/HW*AW),ay_=Math.floor((hy_-d[1])/HH*AH);
+  for(let yy=ay_-2;yy<=ay_+2;yy++)for(let xx=ax_-2;xx<=ax_+2;xx++){if(xx<0||yy<0||xx>=AW||yy>=AH)continue;if(seg.lab[yy*AW+xx]===2)return true}return false}
 function blobsOf(h){
   const N=HW*HH,m=new Uint8Array(N),lab=new Int32Array(N).fill(-1),list=[],st=[],minA=Math.max(8,N*.0004);
   const hist=new Uint32Array(256);for(let i=0;i<N;i++)hist[h[i]|0]++;let acc=0,p995=255;for(let k=255;k>=0;k--){acc+=hist[k];if(acc>=N*.005){p995=k;break}}const th=Math.max(215,p995-4);
@@ -261,14 +264,14 @@ const hiD=(Ta,Tb)=>[(Ta[0]-Tb[0])*HW/TW,(Ta[1]-Tb[1])*HH/TH];
 const inside=(x,y,mg)=>x>=mg&&y>=mg&&x<HW-mg&&y<HH-mg;
 
 function sense(){
-  if(v.readyState<2)return;const h=H(),B=lamps.length?{list:[],lab:null}:blobsOf(h),cur={B,T:T.slice(),h};
+  if(v.readyState<2)return;const h=H(),B=blobsOf(h),cur={B,T:T.slice(),h};
   hRing.push({h,T:T.slice(),t:performance.now()});if(hRing.length>14)hRing.shift();
   bHist.push(cur);if(bHist.length>7)bHist.shift();$("#lv i").style.width=Math.min(100,mean(h)/2.55)+"%";
   const used=new Set(),nowMs=performance.now();
   /* 처음 쓰는 사람용: 등록 전에는 화면 가운데 근처의 켜진 전등 하나를 골라 '여기를 톡' 힌트 */
   if(!lamps.length&&nowMs-(hintAt||0)>450){hintAt=nowMs;hint=null;
     const ctr=S2N(c.width/2,c.height*.32),cx=ctr[0]*HW,cy=ctr[1]*HH,a0=S2N(c.width*.12,c.height*.16),a1=S2N(c.width*.88,c.height*.78);let best=-1e9,bp=null;
-    for(let y=Math.max(0,Math.floor(a0[1]*HH));y<Math.min(HH,a1[1]*HH);y+=2)for(let x=Math.max(0,Math.floor(a0[0]*HW));x<Math.min(HW,a1[0]*HW);x+=2){const v_=h[y*HW+x];if(v_<232)continue;const sc=v_-Math.hypot(x-cx,y-cy)*.9;if(sc>best){best=sc;bp=[x,y]}}
+    for(let y=Math.max(0,Math.floor(a0[1]*HH));y<Math.min(HH,a1[1]*HH);y+=2)for(let x=Math.max(0,Math.floor(a0[0]*HW));x<Math.min(HW,a1[0]*HW);x+=2){const v_=h[y*HW+x];if(v_<232)continue;if(!onCeil(x,y))continue;const sc=v_-Math.hypot(x-cx,y-cy)*.9;if(sc>best){best=sc;bp=[x,y]}}
     if(bp&&!moving()){const b=floodAt(h,bp[0],bp[1]);if(b)hint={x:bp[0],y:bp[1],T:T.slice()}}}
   const near=(b,x,y)=>Math.hypot(b.cx-x,b.cy-y)<Math.max(14,Math.sqrt(b.a)*1.5);
   /* 켜져 있는 조명(묶음) 계속 따라가기 / 다 사라지면 꺼진 것 */
@@ -278,22 +281,34 @@ function sense(){
     if(got.length){e.miss=0;reanchor(e,got,B.lab)}
     else if(insideAny){if(++e.miss>=4){e.dead=nowMs;toast("스위치 OFF · 회로가 끊겼어요")}}}
   senseLamps(h,B,used);
-  if(lamps.length){if(Date.now()>cool)setState(lampMsg());return}
-  if(moving()){bHist=[cur];setState("켜져 있는 전등을 화면에서 톡 눌러 등록하세요");return}
-  if(Date.now()>cool)setState(fx.some(e=>!e.dead)?"불이 켜져 있어요 · 끄면 선이 사라져요":"켜져 있는 전등을 화면에서 톡 눌러 등록하세요");
+  if(Date.now()>cool)setState(lamps.length?lampMsg():"켜져 있는 전등을 화면에서 톡 눌러 등록하세요");
+  if(fastMoving()){bHist=[cur];return}
+  if(lamps.length>=6)return;
   if(bHist.length<7||Date.now()<cool||performance.now()-camAt<3000)return;   /* 카메라 켜진 직후엔 밝기가 자리 잡는 중이라 무시 */
   const old=bHist[0],prev=bHist[bHist.length-2],d=hiD(T,old.T),dp=hiD(T,prev.T),fresh=[];
   if(mean(old.h)<mean(h)*.55||mean(prev.h)<mean(h)*.55)return;   /* 화면 전체가 깜깜했던 순간(카메라 끊김)은 무시 */
-  for(const b of B.list){if(used.has(b.id))continue;
+  /* 다른 곳 불이 꺼지면 카메라가 노출을 올려서 화면 전체가 밝아짐 → 그때 밝아진 띠는 '켜진' 게 아님 */
+  {const med=arr=>{const q=[];for(let i=0;i<arr.length;i+=7)q.push(arr[i]);q.sort((a,b)=>a-b);return q[q.length>>1]};if(med(h)>med(old.h)*1.12+2&&med(h)<med(old.h)*1.45)return}
+  /* 이미 등록된 전등 자리는 빼고 */
+  const nearLamp=b=>lamps.some(l=>{const dd=hiD(T,l.T);return b.cx>l.bb[0]+dd[0]-6&&b.cx<l.bb[2]+dd[0]+6&&b.cy>l.bb[1]+dd[1]-6&&b.cy<l.bb[3]+dd[1]+6});
+  for(const b of B.list){if(used.has(b.id)||nearLamp(b))continue;
     const ox=b.cx-d[0],oy=b.cy-d[1];if(!inside(ox,oy,3))continue;
     const oi=Math.round(oy)*HW+Math.round(ox);if(old.h[oi]>=190)continue;                 /* 0.6초 전엔 어두웠어야 */
     /* 덩어리 '모든 곳'이 0.6초 전엔 확실히 어두웠는지 (가운데 한 점만 보면 속음) */
-    {let lit=0,n=0,gain=0;const st_=Math.max(1,Math.floor(b.px.length/60));for(let k=0;k<b.px.length;k+=st_){const j=b.px[k],X=Math.round(j%HW-d[0]),Y=Math.round(((j/HW)|0)-d[1]);if(X<0||Y<0||X>=HW||Y>=HH)continue;n++;const ov=old.h[Y*HW+X];if(ov>=200)lit++;gain+=h[j]-ov}
-     if(!n||lit/n>.2||gain/n<70)continue}
+    {let lit=0,n=0,gain=0;const st_=Math.max(1,Math.floor(b.px.length/60));for(let k=0;k<b.px.length;k+=st_){const j=b.px[k],X=Math.round(j%HW-d[0]),Y=Math.round(((j/HW)|0)-d[1]);if(X<0||Y<0||X>=HW||Y>=HH)continue;n++;let ov=0;for(let yy=Math.max(0,Y-1);yy<=Math.min(HH-1,Y+1);yy++)for(let xx=Math.max(0,X-1);xx<=Math.min(HW-1,X+1);xx++)ov=Math.max(ov,old.h[yy*HW+xx]);if(ov>=215)lit++;gain+=h[j]-ov}   /* 손떨림으로 몇 칸 어긋나도 '원래 켜져 있던 띠'를 알아보게 주변 최댓값 */
+     if(!n||lit/n>.25||gain/n<50)continue}
     if(old.B.list.some(q=>near(q,ox,oy)))continue;
     if(!prev.B.list.some(q=>near(q,b.cx-dp[0],b.cy-dp[1])))continue;                     /* 두 번 연속 보여야 */
+    if(!onCeil(b.cx,b.cy))continue;                                                      /* 모니터·창문이 밝아진 건 무시 */
     fresh.push(b)}
-  if(fresh.length){const edge=[].concat(...fresh.map(b=>edgeOf(b,B.lab)));fire(edge,fresh);cool=Date.now()+1200;bHist=[cur]}
+  /* 스위치로 방금 켜진 전등 → 자동으로 '등록'해서 그다음부터는 등록한 전등처럼 정확히 따라감 */
+  if(fresh.length){fresh.sort((a,b)=>b.a-a.a);const fb=fresh[0];let bi=fb.px[0];for(const j of fb.px)if(h[j]>h[bi])bi=j;
+    /* 모양은 '방금 새로 밝아진 부분'만 (이어진 다른 띠까지 묶으면 꺼짐을 못 알아챔) */
+    const b2={id:fb.id,px:fb.px,a:fb.a,cx:fb.cx,cy:fb.cy,lab:B.lab,capped:true};
+    if(b2){const l={on:false,onN:0,offN:0,e:null,a0:b2.a,capped:b2.capped,lost:false,auto:true,everOn:true,lockAt:performance.now()};setLampShape(l,b2);l.ref=Math.max(25,lampStat(l,h).c);
+      fx.filter(e=>!e.dead&&!e.lamp).forEach(e=>e.dead=performance.now());
+      lamps.push(l);$("#clr").hidden=false;lampFire(l,h);toast("⚡ 스위치 ON · 벽 속 전류가 이 조명으로");setState(lampMsg())}
+    cool=Date.now()+1200;bHist=[cur]}
 }
 /* ── 전등 등록: 켜진 전등을 화면에서 누르면 그 전등만 지켜본다 ── */
 let lamps=[],quietFire=false,preFire=0,hRing=[];
