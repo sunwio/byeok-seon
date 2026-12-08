@@ -128,7 +128,7 @@ const [sm,sx]=mk(),[hm,hx]=mk(),[tc,tx]=mk(),[am,ax]=mk();
 let hint=null,hintAt=0,ripples=[],soundOn=true,ac=null,hist=[],cool=0,fx=[],dpr=Math.min(2,devicePixelRatio||1),showAI=true;
 const params=new URLSearchParams(location.search);
 
-let senseN=0,camAt=0,started=false,vr=0,slowMode=false,lockN=0;
+const now_=()=>performance.now();let senseN=0,camAt=0,started=false,vr=0,slowMode=false,lockN=0;
 function dims(){const r=(v.videoHeight||720)/(v.videoWidth||1280);vr=r;
   GH=Math.round(GW*r);HH=Math.round(HW*r);TH=Math.round(TW*r);AH=Math.round(AW*r);
   sm.width=GW;sm.height=GH;hm.width=HW*PP;hm.height=HH*PP;tc.width=TW;tc.height=TH;am.width=256;am.height=Math.round(256*r)}
@@ -315,16 +315,21 @@ function sense(){
     if(B.list.some(b=>Math.hypot(b.cx-X,b.cy-Y)<Math.max(14,Math.sqrt(q.a)*1.5)))return false;return h[Y*HW+X]<180}))return;
   /* 이미 등록된 전등 자리는 빼고 */
   const nearLamp=b=>lamps.some(l=>{const dd=hiD(T,l.T);return b.cx>l.bb[0]+dd[0]-6&&b.cx<l.bb[2]+dd[0]+6&&b.cy>l.bb[1]+dd[1]-6&&b.cy<l.bb[3]+dd[1]+6});
-  for(const b of B.list){if(used.has(b.id)||nearLamp(b))continue;
-    const ox=b.cx-d[0],oy=b.cy-d[1];if(!inside(ox,oy,3))continue;
-    const oi=Math.round(oy)*HW+Math.round(ox);if(old.h[oi]>=190)continue;                 /* 0.6초 전엔 어두웠어야 */
-    /* 덩어리 '모든 곳'이 0.6초 전엔 확실히 어두웠는지 (가운데 한 점만 보면 속음) */
-    {let lit=0,n=0,gain=0;const st_=Math.max(1,Math.floor(b.px.length/60));for(let k=0;k<b.px.length;k+=st_){const j=b.px[k],X=Math.round(j%HW-d[0]),Y=Math.round(((j/HW)|0)-d[1]);if(X<0||Y<0||X>=HW||Y>=HH)continue;n++;let ov=0;for(let yy=Math.max(0,Y-1);yy<=Math.min(HH-1,Y+1);yy++)for(let xx=Math.max(0,X-1);xx<=Math.min(HW-1,X+1);xx++)ov=Math.max(ov,old.h[yy*HW+xx]);if(ov>=215)lit++;gain+=h[j]-ov}   /* 손떨림으로 몇 칸 어긋나도 '원래 켜져 있던 띠'를 알아보게 주변 최댓값 */
-     if(!n||lit/n>.25||gain/n<50)continue}
-    if(old.B.list.some(q=>near(q,ox,oy)))continue;
-    if(!prev.B.list.some(q=>near(q,b.cx-dp[0],b.cy-dp[1])))continue;                     /* 두 번 연속 보여야 */
-    if(!onCeil(b.cx,b.cy))continue;                                                      /* 모니터·창문이 밝아진 건 무시 */
-    fresh.push(b)}
+  const offNear=b=>lamps.find(l=>!l.on&&!l.lost&&l.kind!=="mon"&&(()=>{const dd=hiD(T,l.T);return b.cx>l.bb[0]+dd[0]-10&&b.cx<l.bb[2]+dd[0]+10&&b.cy>l.bb[1]+dd[1]-10&&b.cy<l.bb[3]+dd[1]+10})());
+  let wake=null;
+  const isFresh=b=>{const ox=b.cx-d[0],oy=b.cy-d[1];if(!inside(ox,oy,3))return false;
+    const oi=Math.round(oy)*HW+Math.round(ox);if(old.h[oi]>=190)return false;                 /* 0.6초 전엔 어두웠어야 */
+    /* 덩어리 '모든 곳'이 0.6초 전엔 확실히 어두웠는지 (손떨림으로 몇 칸 어긋나도 알아보게 주변 최댓값) */
+    let lit=0,n=0,gain=0;const st_=Math.max(1,Math.floor(b.px.length/60));for(let k=0;k<b.px.length;k+=st_){const j=b.px[k],X=Math.round(j%HW-d[0]),Y=Math.round(((j/HW)|0)-d[1]);if(X<0||Y<0||X>=HW||Y>=HH)continue;n++;let ov=0;for(let yy=Math.max(0,Y-1);yy<=Math.min(HH-1,Y+1);yy++)for(let xx=Math.max(0,X-1);xx<=Math.min(HW-1,X+1);xx++)ov=Math.max(ov,old.h[yy*HW+xx]);if(ov>=215)lit++;gain+=h[j]-ov}
+    if(!n||lit/n>.25||gain/n<50)return false;
+    if(old.B.list.some(q=>near(q,ox,oy)))return false;
+    if(!prev.B.list.some(q=>near(q,b.cx-dp[0],b.cy-dp[1])))return false;                     /* 두 번 연속 보여야 */
+    return onCeil(b.cx,b.cy)};                                                      /* 모니터·창문이 밝아진 건 무시 */
+  for(const b of B.list){if(used.has(b.id))continue;
+    if(nearLamp(b)){const ol=offNear(b);if(ol&&!wake&&isFresh(b))wake=[ol,b];continue}
+    if(isFresh(b))fresh.push(b)}
+  /* 꺼져 있던 등록 전등 자리에서 새로 밝아진 덩어리 → 그 전등이 켜진 것 (흔들려서 위치가 조금 밀렸어도 다시 맞춰서) */
+  if(wake){const l=wake[0],m=matchLamp(l,h,12);if(m.best>l.ref*.45)applyCorr(l,m.err);l.onN=0;l.lockAt=now_();lampFire(l,h);toast("⚡ 스위치 ON · 벽 속 전류가 이 조명으로");cool=Date.now()+800;bHist=[cur];return}
   /* 스위치로 방금 켜진 전등 → 자동으로 '등록'해서 그다음부터는 등록한 전등처럼 정확히 따라감 */
   if(fresh.length){fresh.sort((a,b)=>b.a-a.a);const fb=fresh[0];let bi=fb.px[0];for(const j of fb.px)if(h[j]>h[bi])bi=j;
     /* 모양은 '방금 새로 밝아진 부분'만 (이어진 다른 띠까지 묶으면 꺼짐을 못 알아챔) */
