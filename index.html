@@ -667,8 +667,8 @@ function loop(now){
   /* 등록된 전등/모니터 이름표 */
   {let nl=0,nm=0;const fs=11*dpr;g.font=`700 ${fs}px "Noto Sans KR",sans-serif`;g.textBaseline="middle";
    for(const l of lamps){const mon=l.kind==="mon";mon?nm++:nl++;if(l.lost||!l.edge||!l.edge.length)continue;
-    let tp=l.edge[0];for(const p of l.edge)if(p[1]<tp[1])tp=p;const d=shiftBy([T[0]-l.T[0],T[1]-l.T[1]]),p=N2S((tp[0]+.5)/HW,(tp[1]+.5)/HH),x=p[0]+d[0],y=p[1]+d[1]-16*dpr;
-    const txt=mon?`모니터 ${nm}`:`전등 ${nl} · ${l.on?"켜짐":"꺼짐"}`,w=g.measureText(txt).width+16*dpr,hh=fs+10*dpr;
+    let tp=l.edge[0];for(const p of l.edge)if(p[1]<tp[1])tp=p;const d=shiftBy([T[0]-l.T[0],T[1]-l.T[1]]),p=N2S((tp[0]+.5)/HW,(tp[1]+.5)/HH);let x=p[0]+d[0];const y=Math.max(90*dpr,p[1]+d[1]-16*dpr);
+    const txt=mon?`모니터 ${nm}`:`전등 ${nl} · ${l.on?"켜짐":"꺼짐"}`,w=g.measureText(txt).width+16*dpr,hh=fs+10*dpr;x=Math.max(w/2+6*dpr,Math.min(c.width-w/2-6*dpr,x));
     g.fillStyle=l.on?"rgba(200,16,46,.85)":"rgba(20,20,20,.7)";g.beginPath();g.roundRect?g.roundRect(x-w/2,y-hh/2,w,hh,hh/2):g.rect(x-w/2,y-hh/2,w,hh);g.fill();
     g.fillStyle="#fff";g.textAlign="center";g.fillText(txt,x,y);g.textAlign="left"}}
   for(const l of lamps){if(l.on||l.lost)continue;const d=shiftBy([T[0]-l.T[0],T[1]-l.T[1]]);g.fillStyle="rgba(255,255,255,.55)";
