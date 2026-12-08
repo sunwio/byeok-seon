@@ -459,7 +459,9 @@ function tapLamp(ev){
   const n=S2N(ev.clientX*dpr,ev.clientY*dpr),x=Math.round(n[0]*HW),y=Math.round(n[1]*HH),h=H();
   ripples.push({x:ev.clientX*dpr,y:ev.clientY*dpr,t:performance.now()});
   /* 이미 등록된 전등/모니터를 누르면: 켜져 있으면 전류를 다시 흘려 보여주고, 꺼져 있으면 안내. 길게 누르면 등록 해제 */
-  for(const l of lamps){const d=hiD(T,l.T);if(Math.hypot(l.cx+d[0]-x,l.cy+d[1]-y)<Math.max(8,Math.sqrt(l.a)*.8)){
+  for(const l of lamps){const d=hiD(T,l.T);let near_=Math.hypot(l.cx+d[0]-x,l.cy+d[1]-y)<Math.max(8,Math.sqrt(l.a)*.8);
+    if(!near_&&l.edge)near_=l.edge.some(([ex_,ey_])=>Math.hypot(ex_+d[0]-x,ey_+d[1]-y)<7);   /* 테두리 근처를 눌러도 같은 전등 */
+    if(near_){
     if(ev.longPress){lamps=lamps.filter(q=>q!==l);if(l.e)l.e.dead=performance.now();toast(l.kind==="mon"?"모니터 등록을 지웠어요":"전등 등록을 지웠어요");$("#clr").hidden=!lamps.length;setState(lamps.length?lampMsg():"켜져 있는 전등을 화면에서 눌러 등록하세요");return}
     if(l.on&&!l.lost){if(l.e)l.e.dead=performance.now()-750;l.e=null;lampFireReg(l,h);toast("⚡ 벽 속 전류가 다시 흘러요");return}
     toast("이 전등은 지금 꺼져 있어요 · 스위치를 켜 보세요");return}}
