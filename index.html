@@ -41,6 +41,7 @@ video,canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
 #coach i{flex:none;width:28px;height:28px;border-radius:50%;background:var(--red);color:#fff;font:800 14px/28px "Noto Sans KR";text-align:center;font-style:normal;animation:cpulse 1.6s infinite}
 @keyframes cpulse{50%{box-shadow:0 0 0 8px #ff1f3d33}}
 #coach.hide{opacity:0}
+body.pc #hud .t{font-size:30px}body.pc #hud .s{font-size:18px}body.pc #ai{font-size:14px;padding:4px 12px}body.pc #bar button{font-size:18px;min-height:54px;padding:0 20px}body.pc #toast{font-size:22px;padding:14px 26px}body.pc #coach{left:50%;right:auto;transform:translateX(-50%);font-size:18px;max-width:720px}
 #flash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:6;transition:opacity .35s}
 </style>
 </head>
@@ -48,7 +49,7 @@ video,canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
 <video id="v" playsinline muted autoplay></video>
 <canvas id="c"></canvas>
 <div id="hud"><div class="t">벽 속의 선</div><div class="s" id="st">켜져 있는 전등을 화면에서 눌러 등록하세요</div><span id="ai">AI 준비 중</span></div>
-<div id="bar"><button id="snd" hidden>소리</button><button id="aib" class="act">AI 보기</button><div id="lv"><i></i></div><span class="sp"></span><button id="cap" aria-label="사진 저장">사진 저장</button><button id="clr" hidden>등록 지우기</button><button id="demo" hidden>시연</button></div>
+<div id="bar"><button id="snd" hidden>소리</button><button id="aib" class="act">AI 보기</button><button id="camsw" hidden>카메라 전환</button><div id="lv"><i></i></div><span class="sp"></span><button id="cap" aria-label="사진 저장">사진 저장</button><button id="clr" hidden>등록 지우기</button><button id="demo" hidden>시연</button></div>
 <div id="coach" hidden><i></i><span></span></div><div id="toast"></div><div id="flash"></div>
 
 <div id="intro">
@@ -73,7 +74,9 @@ window.AI={ready:false};
 const LOCAL=new URLSearchParams(location.search).has("localai"),ORIG=location.origin;
 const CDN=LOCAL?ORIG+"/tjsweb/transformers.min.js":"https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.2";
 const ENVSET=LOCAL?`env.allowRemoteModels=false;env.allowLocalModels=true;env.localModelPath="${ORIG}/models/";env.backends.onnx.wasm.wasmPaths="${ORIG}/ort/";`:"env.allowLocalModels=false;";
-const MODEL="Xenova/segformer-b0-finetuned-ade-512-512";
+const PCM=new URLSearchParams(location.search).has("pc");
+/* ?pc = 노트북(서피스) 모드: 성능이 좋으니 더 큰 AI 모델 먼저 시도, 안 되면 기존 작은 모델 */
+const MODELS=PCM?["Xenova/segformer-b2-finetuned-ade-512-512","Xenova/segformer-b0-finetuned-ade-512-512"]:["Xenova/segformer-b0-finetuned-ade-512-512"];let MODEL=MODELS[0];
 /* 무거운 AI는 별도 스레드(Worker)에서 → 인식하는 동안에도 화면 추적이 멈추지 않음 */
 /* 벽에 붙은 것(창문·문·칠판·포스터·블라인드…)도 '벽'으로, 조명은 '천장'으로 묶어서 끊김 없는 벽면을 얻음 */
 const WALLISH=["wall","windowpane","door","screen door","curtain","painting","mirror","blind","poster","bulletin board","screen","column","signboard","sconce","clock","radiator","board","whiteboard","blackboard"];
@@ -82,20 +85,22 @@ const CEILISH=["ceiling","light","chandelier"],KEEP=[...WALLISH,...CEILISH,...MO
 window.AIGROUPS={WALLISH,CEILISH,MONITOR,FLOOR:["floor","rug"]};
 const WORKER=`const KEEP=${JSON.stringify(KEEP)};import {pipeline,env,RawImage} from "${CDN}";${ENVSET}let seg=null,dev="wasm";
 const files={};const prog=p=>{if(p&&p.status==="progress"&&p.file){files[p.file]=[p.loaded||0,p.total||0];let a=0,b=0;for(const k in files){a+=files[k][0];b+=files[k][1]}if(b>0)postMessage({progress:Math.round(a/b*100)})}};
-async function make(){
+const MODELS=${JSON.stringify(MODELS)};
+async function make1(M){
   /* 빠른 GPU(WebGPU)가 있으면 먼저 시도하고, 시험 인식이 실패하면 일반(wasm)으로 */
-  if(self.navigator&&self.navigator.gpu){try{const s=await pipeline("image-segmentation","${MODEL}",{device:"webgpu",progress_callback:prog});
+  if(self.navigator&&self.navigator.gpu){try{const s=await pipeline("image-segmentation",M,{device:"webgpu",progress_callback:prog});
     await s(new RawImage(new Uint8ClampedArray(64*64*3).fill(128),64,64,3));dev="webgpu";return s}catch(e){}}
-  const s=await pipeline("image-segmentation","${MODEL}",{progress_callback:prog});
+  const s=await pipeline("image-segmentation",M,{progress_callback:prog});
   await s(new RawImage(new Uint8ClampedArray(64*64*3).fill(128),64,64,3));dev="wasm";return s}
+async function make(){let last;for(const M of MODELS){try{for(const k in files)delete files[k];const s=await make1(M);self.MODEL_USED=M;return s}catch(e){last=e}}throw last}
 self.onmessage=async e=>{try{if(!seg)seg=await make();
- if(e.data.init){postMessage({id:e.data.id,ready:true,dev});return}
+ if(e.data.init){postMessage({id:e.data.id,ready:true,dev,model:self.MODEL_USED});return}
  const {w,h,buf}=e.data,img=new RawImage(new Uint8ClampedArray(buf),w,h,4),out=await seg(img.rgb()),m={};
  for(const o of out)if(KEEP.includes(o.label))m[o.label]={data:o.mask.data,width:o.mask.width,height:o.mask.height};
  postMessage({id:e.data.id,m})}catch(err){postMessage({id:e.data.id,err:String(err&&err.message||err)})}};`;
 async function mainThread(){
   const T=await import(CDN);const env=T.env;eval(ENVSET);
-  const files={};const seg=await T.pipeline("image-segmentation",MODEL,{progress_callback:p=>{if(p&&p.status==="progress"&&p.file){files[p.file]=[p.loaded||0,p.total||0];let a=0,b=0;for(const k in files){a+=files[k][0];b+=files[k][1]}if(b>0)window.AI.progress=Math.round(a/b*100)}}});
+  const files={};const seg=await T.pipeline("image-segmentation",MODELS[MODELS.length-1],{progress_callback:p=>{if(p&&p.status==="progress"&&p.file){files[p.file]=[p.loaded||0,p.total||0];let a=0,b=0;for(const k in files){a+=files[k][0];b+=files[k][1]}if(b>0)window.AI.progress=Math.round(a/b*100)}}});
   window.AI.run=async cv=>{const out=await seg(T.RawImage.fromCanvas(cv));const m={};out.forEach(o=>m[o.label]=o.mask);return m};
   window.AI.ready=true;
 }
@@ -106,7 +111,7 @@ window.loadAI=async()=>{
     const call=(msg,tr)=>new Promise(r=>{const id=++n;wait[id]=r;wk.postMessage({...msg,id},tr||[])});
     const timer=new Promise(r=>setTimeout(()=>r({err:"timeout"}),150000));
     const r=await Promise.race([call({init:true}),timer]);
-    if(!r.ready)throw new Error(r.err||"worker");
+    if(!r.ready)throw new Error(r.err||"worker");window.AI.model=r.model;
     let fails=0;
     window.AI.run=async cv=>{const d=cv.getContext("2d").getImageData(0,0,cv.width,cv.height);const r=await Promise.race([call({w:cv.width,h:cv.height,buf:d.data.buffer},[d.data.buffer]),new Promise(z=>setTimeout(()=>z({err:"timeout"}),15000))]);
       if(r.err){if(++fails>=2&&!window.AI.fallback){window.AI.fallback=true;wk.terminate();window.AI.run=async()=>{throw new Error("switching")};mainThread().catch(()=>{})}throw new Error(r.err)}return r.m};
@@ -126,7 +131,15 @@ const GW=48,HW=200,TW=128,AW=64;let GH=36,HH=120,TH=96,AH=48;
 const mk=()=>{const k=document.createElement("canvas");return[k,k.getContext("2d",{willReadFrequently:true})]};
 const [sm,sx]=mk(),[hm,hx]=mk(),[tc,tx]=mk(),[am,ax]=mk();
 let hint=null,hintAt=0,ripples=[],soundOn=false,ac=null,hist=[],cool=0,fx=[],dpr=Math.min(2,devicePixelRatio||1),showAI=true;
-const params=new URLSearchParams(location.search);
+const params=new URLSearchParams(location.search),PC=params.has("pc");
+/* 노트북(서피스): 카메라 목록에서 뒷면(Rear/Back) 카메라를 골라 쓰고, 버튼으로 전환 */
+let cams=[],camI=0;
+async function useCam(id){try{const s=await navigator.mediaDevices.getUserMedia({video:{deviceId:{exact:id},width:{ideal:1280}},audio:false});
+  const old=v.srcObject;v.srcObject=s;await v.play();if(old)old.getTracks().forEach(t=>t.stop());setTimeout(()=>{dims();resetAll(lamps.length?"카메라를 바꿨어요 · 전등을 다시 등록해 주세요":"")},300);return true}catch(e){toast("이 카메라는 켤 수 없어요");return false}}
+async function pickRear(){try{cams=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="videoinput");
+  if(cams.length>1){$("#camsw").hidden=false;const cur=(v.srcObject.getVideoTracks()[0]||{}).label||"";
+    if(!/rear|back|environment|후면/i.test(cur)){const k=cams.findIndex(d=>/rear|back|environment|후면/i.test(d.label));if(k>=0){camI=k;await useCam(cams[k].deviceId)}}
+    else camI=Math.max(0,cams.findIndex(d=>d.label===cur))}}catch(e){}}
 
 const now_=()=>performance.now();let lastOnAt=-1e9;let senseN=0,camAt=0,started=false,vr=0,slowMode=false,lockN=0;
 function dims(){const r=(v.videoHeight||720)/(v.videoWidth||1280);vr=r;
@@ -149,6 +162,7 @@ addEventListener("resize",size);size();
 $("#go").onclick=async()=>{
   try{const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"},width:{ideal:1280}},audio:false});
     v.srcObject=s;await v.play();$("#intro").remove();keepAwake();
+    if(PC){document.body.classList.add("pc");await pickRear()}
     try{ac=new(window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}
     dims();started=true;camAt=performance.now();
     const PF={},timed=(n,f)=>()=>{const t=performance.now();f();const d=performance.now()-t;PF[n]=PF[n]?PF[n]*.9+d*.1:d};
@@ -184,6 +198,7 @@ document.addEventListener("visibilitychange",async()=>{if(document.hidden||!star
   setTimeout(()=>{if(Math.abs((v.videoHeight/v.videoWidth)-vr)>.05)dims();resetAll(lamps.length?"다시 돌아왔어요 · 전등을 다시 톡 눌러 주세요":"")},300)});
 /* 전시 중 화면이 꺼지지 않게 */
 let wl=null;const keepAwake=async()=>{try{if(navigator.wakeLock&&!wl){wl=await navigator.wakeLock.request("screen");wl.addEventListener("release",()=>wl=null)}}catch(e){}};
+$("#camsw").onclick=async()=>{if(cams.length<2)return;camI=(camI+1)%cams.length;if(await useCam(cams[camI].deviceId))toast("카메라: "+(cams[camI].label||("카메라 "+(camI+1))))};
 $("#snd").onclick=()=>{soundOn=!soundOn;$("#snd").classList.toggle("act",!soundOn);$("#snd").textContent=soundOn?"소리":"음소거"};
 $("#aib").onclick=()=>{showAI=!showAI;$("#aib").classList.toggle("act",showAI)};
 
@@ -592,7 +607,7 @@ let seg=null,aiBusy=false;
 function startAI(){
   if(params.has("mockai")){window.AI={ready:true,run:async()=>mockSeg()}}
   const t=setInterval(()=>{
-    if(window.AI.ready){$("#ai").textContent="AI 켜짐 · 벽을 찾는 중"+(window.AI.dev==="webgpu"?" (GPU)":"");$("#ai").classList.add("ok");clearInterval(t);aiTick();setInterval(aiTick,window.AI.worker?2000:6000)}
+    if(window.AI.ready){$("#ai").textContent="AI 켜짐 · 벽을 찾는 중"+(window.AI.dev==="webgpu"?" (GPU)":"")+(/b2/.test(window.AI.model||"")?" · 고성능":"");$("#ai").classList.add("ok");clearInterval(t);aiTick();setInterval(aiTick,window.AI.worker?2000:6000)}
     else if(window.AI.err){$("#ai").textContent="AI 없이 동작 중";clearInterval(t)}
     else $("#ai").textContent=window.AI.progress>=100?"AI 준비 마무리 중… (지금도 체험 가능)":"AI 불러오는 중"+(window.AI.progress!=null?" "+window.AI.progress+"%":"…")+" · 지금도 체험 가능";
   },500);
