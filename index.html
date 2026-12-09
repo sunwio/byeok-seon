@@ -254,10 +254,8 @@ let coachStep=-1,everOff=false,everOnEvt=false,coachHideAt=0;
 function coach(){const el=$("#coach");if(!el||!started)return;let n,t;
   const L_=lamps.filter(l=>l.kind!=="mon");
   if(!lamps.length){n="1";t="천장에서 <b>켜진 전등</b>을 화면에서 톡 눌러 보세요"}
-  else if(!everOff){n="2";t="옆 사람에게 그 전등 <b>스위치를 꺼 달라고</b> 해 보세요"}
-  else if(!everOnEvt){n="3";t="이제 <b>다시 켜 달라고</b> 하면 벽 속 전류가 흘러요"}
-  else{n="✓";t="전등을 다시 톡 누르면 또 흘러요 · <b>사진 저장</b>으로 남겨 보세요";if(!coachHideAt)coachHideAt=performance.now()+7000}
-  if(L_.length===0&&lamps.length){n="2";t="모니터 등록 완료 · 이번엔 <b>켜진 전등</b>도 톡 눌러 보세요"}
+  else{el.classList.add("hide");el.style.display="none";return}
+  el.style.display="";
   el.hidden=false;el.classList.toggle("hide",coachHideAt&&performance.now()>coachHideAt);
   const key=n+t;if(key!==coachStep){coachStep=key;el.querySelector("i").textContent=n;el.querySelector("span").innerHTML=t}}
 setInterval(coach,300);
@@ -692,7 +690,7 @@ function loop(now){const _t0=performance.now();
     g.setLineDash([6*dpr,8*dpr]);g.strokeStyle="rgba(255,255,255,.7)";g.lineWidth=1.6*dpr;g.beginPath();let on_=false;
     seg.edge.forEach((y,x)=>{if(y===null){on_=false;return}const s=N2S((x+.5)/AW,y/AH);on_?g.lineTo(...s):g.moveTo(...s);on_=true});g.stroke();g.setLineDash([]);g.restore()}
   /* 등록된 전등/모니터 이름표 */
-  {let nl=0,nm=0;const fs=11*dpr;g.font=`700 ${fs}px "Noto Sans KR",sans-serif`;g.textBaseline="middle";
+  if(0){let nl=0,nm=0;const fs=11*dpr;g.font=`700 ${fs}px "Noto Sans KR",sans-serif`;g.textBaseline="middle";
    for(const l of lamps){const mon=l.kind==="mon";mon?nm++:nl++;if(l.lost||!l.edge||!l.edge.length)continue;
     let tp=l.edge[0];for(const p of l.edge)if(p[1]<tp[1])tp=p;const d=shiftBy([T[0]-l.T[0],T[1]-l.T[1]]),p=N2S((tp[0]+.5)/HW,(tp[1]+.5)/HH);let x=p[0]+d[0];const y=Math.max(112*dpr,p[1]+d[1]-16*dpr);
     const txt=mon?`모니터 ${nm}`:`전등 ${nl} · ${l.on?"켜짐":"꺼짐"}`,w=g.measureText(txt).width+16*dpr,hh=fs+10*dpr;x=Math.max(w/2+6*dpr,Math.min(c.width-w/2-6*dpr,x));
